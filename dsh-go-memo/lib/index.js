@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { memoRoot, memoFile, recordInject, writeLastInject, setEventSources } from './store.js'
 import { buildMemoryContext, isFollowUpPrompt } from './recall.mjs'
-import { captureUserMemory, MEMORY_POLICY, isPrivateMessage } from './memory.mjs'
+import { captureUserMemory, MEMORY_POLICY, PRIVATE_TURN_POLICY, isPrivateMessage } from './memory.mjs'
 import { maybeExtract, rulePass } from './extractor.mjs'
 import { registerTools } from './tools.js'
 import { loadConfig } from './config.js'
@@ -102,7 +102,14 @@ export function apply(ctx, liveConfig = {}) {
   }
 
   try {
-    registerTools(ctx.tools, { env, warn, config: getConfig, session: (runtime) => sessionIdOf(runtime?.session || runtime?.agent?.session) })
+    registerTools(ctx.tools, {
+      env, warn, config: getConfig,
+      session: (runtime) => sessionIdOf(runtime?.session || runtime?.agent?.session),
+      canRecord: (runtime) => {
+        const sid = sessionIdOf(runtime?.session || runtime?.agent?.session)
+        return states.get(sid || '__default')?.private !== true
+      },
+    })
   } catch (e) { warn('工具注册失败：' + e.message) }
 
   ctx.on('session/event', (session, event) => {
@@ -121,10 +128,11 @@ export function apply(ctx, liveConfig = {}) {
         const text = extractText(event.data?.content)
         if (!text) return
         extractTurn(st) // fallback for hosts which omit turn/end
-        if (st.prompt && !isFollowUpPrompt(st.prompt) && st.prompt.length >= 6) st.previous = st.prompt
+        if (st.prompt && !st.private && !isFollowUpPrompt(st.prompt) && st.prompt.length >= 6) st.previous = st.prompt
         st.prompt = text; st.reply = ''; st.turns += 1; st.generation += 1
         st.recall = null; st.resultKey = ''; st.recordedKey = ''; st.finished = false
         st.private = isPrivateMessage(text)
+        if (st.private) st.previous = ''
         st.saved = captureUserMemory(text, { env, cfg: getConfig(), session: sid })
         if (st.saved.length) turnNote(st)
       }
@@ -147,7 +155,7 @@ export function apply(ctx, liveConfig = {}) {
       const stage = (name, text) => pending.push({ name, text })
       // The model gets the policy in this turn, including the last turn of a chat.
       if (cfg.extract === 'auto' || cfg.extract === 'host') {
-        stage('dsh-memo:policy', st.private ? '本轮用户要求不记录。不要调用记忆写入工具，不保存本轮事实。' : MEMORY_POLICY)
+        stage('dsh-memo:policy', st.private ? PRIVATE_TURN_POLICY : MEMORY_POLICY)
       }
       if (cfg.extract === 'host' && !st.private && rulePass(st.prompt).ok) {
         stage('dsh-memo:extract-host', '本轮可能值得长期记住：' + JSON.stringify(st.prompt.slice(0, 300)) + '。只保存用户已确认、可独立理解的事实；已记过则不重复，纠正则更新。')
@@ -171,7 +179,7 @@ export function apply(ctx, liveConfig = {}) {
       if (st.recordedKey !== key) {
         st.recordedKey = key
         const { text, entries, ...meta } = result
-        writeLastInject({ ts: Date.now(), sessionId: sid, query: st.prompt.slice(0, 100), ...meta, injected: entries }, env)
+        writeLastInject({ ts: Date.now(), sessionId: sid, query: st.private ? '' : st.prompt.slice(0, 100), ...meta, injected: entries }, env)
         if (entries.length) recordInject(entries.map((e) => e.id), env)
         turnNote(st, result)
       }

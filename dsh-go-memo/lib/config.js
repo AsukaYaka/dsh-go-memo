@@ -11,7 +11,7 @@ export const DEFAULTS = {
   recallLimit: 4,       // 每轮最多注入几条
   injectBudget: 1000,   // 核心偏好与按需检索合计的字符上限
   minScore: 1,
-  minQueryChars: 6,     // 用户这句太短（「嗯」「好」）就不去检索
+  minQueryChars: 2,     // 两字姓名/地点也可检索；客套话另行过滤
   expireDays: 0,        // >0 时，超过这么多天的记忆不再参与注入（0 = 永不过期）
   archiveEvery: 12,     // 每 N 轮用户消息提醒一次「该归档了吗」（0 = 关）
   semantic: 'auto',     // 'auto' = 装了本地模型就用语义检索；'off' = 只用词面检索

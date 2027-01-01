@@ -89,6 +89,7 @@ const SCHEMA_VERSION = '2'
 function openDb(env) {
   fs.mkdirSync(memoRoot(env), { recursive: true })
   const db = new DatabaseSync(dbPath(env))
+  db.exec('pragma busy_timeout = 1000')
   db.exec(`
     create table if not exists notes(id text primary key, ts integer, text text, tags text, aliases text, deleted integer, superseded integer default 0);
     create table if not exists note_topic(note_id text, topic text, grp text);
@@ -103,16 +104,12 @@ function openDb(env) {
 }
 
 function stamp(env) {
-  // 两个真源文件的大小 + mtime：任一变了就重建。stamp0 定义在下面（函数声明会提升）。
-  return `${stamp0(memoFile('notes.jsonl', env))}|${stamp0(edgesPath(env))}`
-}
-function stamp0(p) {
-  try {
-    const s = fs.statSync(p)
-    return `${s.size}:${Math.floor(s.mtimeMs)}`
-  } catch {
-    return '0:0'
-  }
+  return ['notes.jsonl', 'edges.jsonl', 'topics.json'].map((name) => {
+    try {
+      const st = fs.statSync(memoFile(name, env), { bigint: true })
+      return [st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':')
+    } catch { return 'missing' }
+  }).join('|')
 }
 
 function groupOf(text, groups) {
@@ -140,13 +137,13 @@ export function rebuild(env, { force = false } = {}) {
     const schema = db.prepare('select v from meta where k = ?').get('schema')?.v
     if (!force && got === want && schema === SCHEMA_VERSION) return { rebuilt: false }
 
+    db.exec('begin immediate')
     db.exec('delete from notes; delete from note_topic; delete from edges; delete from fts;')
     const insNote = db.prepare('insert into notes(id, ts, text, tags, aliases, deleted, superseded) values (?, ?, ?, ?, ?, ?, ?)')
     const insFts = db.prepare('insert into fts(id, tok) values (?, ?)')
     const insTopic = db.prepare('insert into note_topic(note_id, topic, grp) values (?, ?, ?)')
 
     let count = 0
-    db.exec('begin')
     for (const note of readNotes(env)) {
       insNote.run(note.id, Number(note.ts) || 0, note.text || '', (note.tags || []).join(','), (note.aliases || []).join(' '), note.deleted ? 1 : 0, note.supersededBy ? 1 : 0)
       insFts.run(note.id, [...tokens(`${note.text} ${(note.tags || []).join(' ')} ${(note.aliases || []).join(' ')}`)].join(' '))
@@ -171,10 +168,13 @@ export function rebuild(env, { force = false } = {}) {
         }
       }
     }
-    db.exec('commit')
     db.prepare('insert or replace into meta(k, v) values (?, ?)').run('stamp', want)
     db.prepare('insert or replace into meta(k, v) values (?, ?)').run('schema', SCHEMA_VERSION)
+    db.exec('commit')
     return { rebuilt: true, notes: count, edges: edgeCount }
+  } catch (error) {
+    try { db.exec('rollback') } catch {}
+    throw error
   } finally {
     db.close()
   }

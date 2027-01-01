@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { rankLexical } from './retrieval.mjs'
+export { tokens } from './retrieval.mjs'
 import {
   withFileLock,
   parseNoteLines,
@@ -104,9 +106,14 @@ function fsyncDir(dir) {
 
 /** 追加一行并 fsync。断电前落盘才算「记住了」—— 记忆丢了比写慢一点严重。 */
 function appendLine(file, line) {
-  const fd = fs.openSync(file, 'a')
+  const fd = fs.openSync(file, 'a+', 0o600)
   try {
-    fs.writeSync(fd, line)
+    // Hand-edited files and interrupted writes need not end in a newline.
+    // Delimit the new record instead of gluing it to the preceding JSON.
+    const size = fs.fstatSync(fd).size
+    const last = Buffer.alloc(1)
+    const separate = size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10
+    fs.writeFileSync(fd, (separate ? '\n' : '') + line)
     try {
       fs.fsyncSync(fd)
     } catch {
@@ -206,8 +213,7 @@ export function notesLockStatus(env = process.env) {
  *
  * 并发：判重（读）+ 追加（写）是典型的 read-modify-write。两个进程同时 addNote，
  * 都读到「库里没有」→ 都追加 → 重复。所以整段进锁。
- * 抢不到锁时的降级：追加本身是 O_APPEND 单次 write，不会互相覆盖（丢的只是判重的严格性），
- * 所以降级成无锁追加而不是报错 —— 抢锁失败不该变成「用户说的话没记住」。
+ * 拿不到锁就返回失败，禁止无锁追加与其它进程的整库重写互相覆盖。
  */
 export function addNote({ text, tags = [], aliases = [], session = '', evidence = '', kind = '', force = false, eTs = 0, memory }, env) {
   const dir = memoRoot(env)
@@ -251,16 +257,16 @@ export function addNote({ text, tags = [], aliases = [], session = '', evidence 
     // 追加写入也刷新备份：以前只有整文件重写才备份，纯追加的库会让体检报
     // 「最近一次备份超过 7 天」。backupNotes 自带分钟级去重，不会每条都写一份。
     backupNotes(env, 'append')
-    rebuildIndex(env)
+    refreshIndex(env)
     return note
   }
 
   try {
     return withFileLock(lockFile(env), write)
   } catch (e) {
-    // 锁文件都建不出来（权限/磁盘/超时）时，追加本身仍可能成功：先试，别丢记忆
-    warn(`[memo] addNote 拿不到写锁（${e?.message || e}），降级为无锁追加`)
-    return write()
+    // A failed lock is not permission to append beside a concurrent rewrite.
+    warn('[memo] addNote 未提交：' + String(e?.message || e))
+    return null
   }
 }
 
@@ -294,7 +300,7 @@ export function setDeleted(id, deleted, env) {
     }
     if (!hit) return null
     if (!writeAll(all, env)) return null // 锁超时/写失败：返回 null，别假装成功
-    rebuildIndex(env)
+    refreshIndex(env)
     return hit
   }
   try {
@@ -322,7 +328,7 @@ export function pinNote(id, pinned, env) {
     if (note.pinned === next) return note
     note.pinned = next
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return note
   }
   try {
@@ -502,7 +508,7 @@ export function updateNote(id, patch = {}, env) {
     old.supersededAt = now
     all.push(created)
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return { note: created, replaced: old.id }
   }
   try {
@@ -570,7 +576,7 @@ export function mergeNotes({ text, ids, tags = [], aliases = [], kind = '', eTs 
       }
     }
     if (!writeAll(all, env)) return { error: 'write', note: null, retired: 0 }
-    rebuildIndex(env)
+    refreshIndex(env)
     return { note: created, retired }
   }
   try {
@@ -599,7 +605,7 @@ export function purgeNote(id, env) {
     if (at < 0) return null
     const [removed] = all.splice(at, 1)
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return removed
   }
   try {
@@ -634,7 +640,7 @@ export function addTags(ids, tag, env) {
     }
     if (count === 0) return { count: 0 }
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return { count }
   }
   try {
@@ -657,7 +663,7 @@ export function removeTag(id, tag, env) {
     if (!tags.includes(want)) return { count: 0 }
     note.tags = tags.filter((t) => t !== want)
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return { count: 1 }
   }
   try {
@@ -698,7 +704,7 @@ export function mergeTags(from, to, env) {
     }
     if (touched.length === 0) return { changed: 0, notes: [], count: 0 }
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return { changed: touched.length, notes: touched, count: touched.length }
   }
   try {
@@ -727,7 +733,7 @@ export function deleteTag(tag, env) {
     }
     if (touched.length === 0) return { changed: 0, notes: [], count: 0 }
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return { changed: touched.length, notes: touched, count: touched.length }
   }
   try {
@@ -747,7 +753,7 @@ export function setKind(id, kind, env) {
     if (!note) return null
     note.kind = kind
     if (!writeAll(all, env)) return null
-    rebuildIndex(env)
+    refreshIndex(env)
     return { count: 1 }
   }
   try {
@@ -770,7 +776,7 @@ export function setKind(id, kind, env) {
  *
  * 临时文件名带 pid：两个进程共用 notes.jsonl.tmp 的话，A 刚写完 tmp、B 又写同一个
  * tmp，A 的 rename 就会把 B 的半成品搬上去。锁理论上已经排除了这种并发，
- * 但锁失效/降级时 pid 后缀是最后一道保险 —— 不花钱。
+ * pid 后缀避免不同进程使用同一个临时文件。
  */
 function writeAll(list, env) {
   // 备份下沉到这里：任何整文件重写之前都先留一份快照。
@@ -792,10 +798,17 @@ function writeAll(list, env) {
 function writeAllUnlocked(list, env) {
   const target = memoFile('notes.jsonl', env)
   const tmp = `${target}.tmp.${process.pid}`
-  const body = list.map((n) => JSON.stringify(n)).join('\n') + (list.length ? '\n' : '')
-  const fd = fs.openSync(tmp, 'w')
+  // Ordinary edits must not silently discard damaged records. Preserve their
+  // original bytes for repair, including oversized lines not in quarantine.
+  let raw = ''
+  try { raw = fs.readFileSync(target, 'utf8') } catch (e) { if (e.code !== 'ENOENT') throw e }
+  const rejected = new Set(parseNoteLines(raw).bad.map((row) => row.line))
+  const damaged = raw.split('\n').filter((_, i) => rejected.has(i + 1))
+  const rows = [...list.map((n) => JSON.stringify(n)), ...damaged]
+  const body = rows.join('\n') + (rows.length ? '\n' : '')
+  const fd = fs.openSync(tmp, 'w', 0o600)
   try {
-    fs.writeSync(fd, body)
+    fs.writeFileSync(fd, body)
     try {
       fs.fsyncSync(fd) // 先让内容和目录项落盘，rename 才是「真的换过去了」
     } catch {
@@ -817,24 +830,6 @@ function writeAllUnlocked(list, env) {
   }
   fsyncDir(path.dirname(target))
   return true
-}
-
-/**
- * 分词：中文按 2-gram（「插件」→ 插件），英文/数字按整词（至少 2 字符）。
- * 为什么要 2-gram：中文没有空格，按字会「车」撞进「车站」，按词又要词典。
- * 不用分词库，是为了这个插件能一直保持 0 依赖。
- */
-export function tokens(text) {
-  const s = String(text || '').toLowerCase()
-  const out = new Set()
-  for (const w of s.match(/[a-z0-9_]{2,}/g) || []) out.add(w)
-  const cjk = s.replace(/[^\u4e00-\u9fff]+/g, ' ')
-  for (const seg of cjk.split(/\s+/)) {
-    if (!seg) continue
-    if (seg.length === 1) out.add(seg)
-    for (let i = 0; i + 2 <= seg.length; i += 1) out.add(seg.slice(i, i + 2))
-  }
-  return out
 }
 
 /**
@@ -881,76 +876,17 @@ export function noteKind(note) {
 }
 
 /**
- * 检索：BM25 的简化版（按词频取对数权重，稀有的词更值钱）。
+ * 检索：纯词面排序，独立于使用次数和记忆年龄。
  * 只在「词面命中」时返回——没有命中就是空，绝不硬塞不相关的记忆。
  */
-const SYNONYMS = {
-  文件: ['目录', '路径', '文件夹'], 目录: ['文件夹', '路径', '文件'],
-  装: ['安装', '添加'], 安装: ['装', '添加'],
-  开: ['启动', '打开'], 启动: ['开', '打开'],
-  卡: ['角色卡', '卡片'], 角色卡: ['卡', '卡片'],
-  图: ['图片', '图像'], 删: ['删除', '清掉'],
-  报错: ['出错', '失败', '崩'], 崩: ['报错', '崩溃', '失败'],
-  模型: ['model', '大模型'], 版本: ['version', '发版'],
-}
-
 export function searchNotes(query, env, limit = 4, options = {}) {
-  const q = tokens(query)
-  for (const t of [...q]) for (const alt of SYNONYMS[t] || []) q.add(alt)
-  if (q.size === 0) return []
   const expireDays = Number(options.expireDays) || 0
   const cutoff = expireDays > 0 ? Date.now() - expireDays * 86400000 : 0
   const wantKind = options.kind === 'fact' || options.kind === 'event' ? options.kind : ''
-  // 被取代的旧版本不参与检索——但留在库里，history 还查得到
-  const notes = readNotes(env).filter(
-    (n) =>
-      !n.deleted &&
-      !n.supersededBy &&
-      (!cutoff || noteTime(n) >= cutoff) &&
-      (!wantKind || noteKind(n) === wantKind),
+  const notes = readNotes(env).filter((n) =>
+    isLiveNote(n) && (!cutoff || noteTime(n) >= cutoff) && (!wantKind || noteKind(n) === wantKind),
   )
-  const docs = notes.map((n) => ({ n, t: tokens(noteIndexText(n)) }))
-  const df = new Map()
-  for (const d of docs) for (const t of d.t) df.set(t, (df.get(t) || 0) + 1)
-  const N = Math.max(1, docs.length)
-  const stats = readHits(env)
-  const now = Date.now()
-  const scored = []
-  for (const d of docs) {
-    let score = 0
-    const shared = []
-    for (const t of q) {
-      if (!d.t.has(t)) continue
-      shared.push(t)
-      score += Math.log(1 + N / (df.get(t) || 1)) // 越稀有的词越值钱
-    }
-    if (shared.length === 0) continue
-    // 命中门槛：两个以上共同词直接收；只有一个时必须是有意义的词（≥2 字）且 idf 足够，
-    // 这样「清理扩展有什么规矩」这类换说法也能进来，同时不会让「插件」两个字命中一切。
-    const meaningful = shared.some((t) => t.length >= 2)
-    const strong = shared.length >= 2 || (meaningful && score >= 1.0)
-    if (!strong) continue
-
-    // 用过的记忆更容易再被想起（温和加权，不压制新记忆）
-    // 用过的记忆更容易再被想起，但**必须带衰减**。
-    // 原来的实现是 1 + 0.12*log1p(累计次数)，单调递增 —— 结果实测出马太效应：
-    // 有一条「本机环境」被注入了 22 次，累计 295 次注入里前 10 条吃掉 163 次，
-    // 新记忆永远按不出头。现在按最后使用时间做 30 天半衰，老资格不再垄断。
-    const used = stats[d.n.id]
-    const lastUsed = Number(used?.it || used?.t || 0)
-    const usedAgeDays = lastUsed ? Math.max(0, (now - lastUsed) / 86400000) : Infinity
-    const recentUse = (used?.c || 0) * (Number.isFinite(usedAgeDays) ? Math.exp(-usedAgeDays / 30) : 0)
-    const usage = 1 + 0.12 * Math.log1p(recentUse)
-    // 刚注入过的先让位：24 小时内进过上下文的降到 35% 权重（不是排除，
-    // 真正高度相关时它仍然能排上来；只是不再每轮霸屏）。
-    const injectedRecently = used?.it && now - Number(used.it) < 86400000
-    const cooldown = injectedRecently ? 0.35 : 1
-    const days = Math.max(0, (now - Number(d.n.ts || now)) / 86400000)
-    const freshness = 1 / (1 + days / 365)
-    scored.push({ note: d.n, score: score * usage * freshness * cooldown, hits: shared.length, shared })
-  }
-  scored.sort((a, b) => b.score - a.score || b.note.ts - a.note.ts)
-  return scored.slice(0, Math.max(1, limit))
+  return rankLexical(query, notes, limit)
 }
 
 /**
@@ -1021,6 +957,12 @@ function day(ts) {
 function clip(s, n) {
   const t = String(s).replace(/\s+/g, ' ').trim()
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
+}
+
+// A derived index failure cannot turn an already committed mutation into a
+// reported failure or trigger a second append. The source remains authoritative.
+function refreshIndex(env) {
+  try { rebuildIndex(env) } catch (e) { warn('[memo] 记忆已提交，目录稍后可重建：' + String(e?.message || e)) }
 }
 
 /** 重写 INDEX.md：给人看的目录。条数控制在一屏能扫完的量。 */

@@ -8,7 +8,7 @@ import { semanticStatus, findSimilarPairs, recallSemantic } from './semantic.mjs
 import { loadCards, rebuildCards, eventDate } from './cards.mjs'
 import { findContradictions } from './contradictions.mjs'
 import { readCandidates, setCandidateState, acceptCandidate } from './extractor.mjs'
-import { rememberFact, MEMORY_POLICY, hasSecret, isPrivateMessage } from './memory.mjs'
+import { rememberFact, MEMORY_POLICY, PRIVATE_TURN_POLICY, hasSecret, isPrivateMessage } from './memory.mjs'
 import { buildMemoryContext } from './recall.mjs'
 
 const textOut = (body) => [{ type: 'text', text: String(body ?? '') }]
@@ -90,6 +90,13 @@ export function registerTools(tools, deps) {
         async execute(...args) {
           if (deps.config?.()?.enabled === false) {
             return { ok: false, disabled: true, summary: DISABLED_SUMMARY }
+          }
+          const [input, runtime] = args
+          const writesFact = ['memo_remember', 'memo_update', 'memo_merge', 'memo_link'].includes(definition.name)
+            || definition.name === 'memo_forget' && input?.restore === true
+            || definition.name === 'memo_candidates' && input?.action === 'accept'
+          if (writesFact && deps.canRecord?.(runtime) === false) {
+            return { ok: false, private: true, summary: PRIVATE_TURN_POLICY }
           }
           return execute.apply(definition, args)
         },
@@ -184,11 +191,15 @@ export function registerTools(tools, deps) {
       required: ['query'],
     },
     output: OUT,
-    async execute(args) {
+    async execute(args, runtime) {
       const cfg = deps.config?.() || {}
-      const result = await buildMemoryContext({ prompt: String(args?.query || '').slice(0, 2000), env, cfg })
+      const query = String(args?.query || '')
+      deps.onContext?.(query, runtime)
+      const policy = isPrivateMessage(query) || deps.canRecord?.(runtime) === false ? PRIVATE_TURN_POLICY
+        : cfg.extract === 'auto' || cfg.extract === 'host' ? MEMORY_POLICY : '自动记忆已关闭，仅在用户明确要求时保存。'
+      const result = await buildMemoryContext({ prompt: query.slice(0, 2000), env, cfg })
       recordHits(result.entries.map((e) => e.id), env)
-      return { hits: result.entries.length, via: result.via, summary: (result.text || '没有找到相关的跨对话记忆，不要据此猜测。') + (cfg.extract === 'auto' || cfg.extract === 'host' ? '\n' + MEMORY_POLICY : '\n自动记忆已关闭，仅在用户明确要求时保存。') }
+      return { hits: result.entries.length, via: result.via, summary: (result.text || '没有找到相关的跨对话记忆，不要据此猜测。') + '\n' + policy }
     },
   })
 

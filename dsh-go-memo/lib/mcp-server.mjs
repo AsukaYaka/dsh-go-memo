@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import { registerTools } from './tools.js'
 import { loadConfig } from './config.js'
-import { MEMORY_POLICY } from './memory.mjs'
+import { MEMORY_POLICY, isPrivateMessage } from './memory.mjs'
 import { setEventSources } from './store.js'
 
 const ALLOWED = new Set(['memo_context', 'memo_remember', 'memo_search', 'memo_get', 'memo_update', 'memo_forget', 'memo_list'])
@@ -31,6 +31,9 @@ function validate(value, schema, depth = 0) {
 
 export function createServer(env = process.env) {
   const definitions = new Map()
+  // Scoped to this stdio client, never shared across independent connections.
+  // memo_context starts a turn; the client must send the actual current query.
+  let privateTurn = false
   const config = () => {
     const cfg = loadConfig({}, env)
     setEventSources(cfg.eventSources)
@@ -38,6 +41,8 @@ export function createServer(env = process.env) {
   }
   registerTools({ register: (d) => { if (ALLOWED.has(d.name)) definitions.set(d.name, d) } }, {
     env, config, session: () => '', warn: () => {},
+    onContext: (query) => { privateTurn = isPrivateMessage(query) },
+    canRecord: () => !privateTurn,
   })
   return async (request) => {
     const id = request?.id ?? null

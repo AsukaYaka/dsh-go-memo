@@ -1,4 +1,4 @@
-import { readNotes, searchNotes, isLiveNote } from './store.js'
+import { readNotes, searchNotes, isLiveNote, noteTime } from './store.js'
 import { recallSemantic, withDeadline } from './semantic.mjs'
 
 export const PINNED_MAX = 3
@@ -81,7 +81,9 @@ export async function buildMemoryContext({ prompt = '', previous = '', cfg, env 
   if (cfg.enabled === false || cfg.autoInject === false) return empty('off')
   const budget = Math.max(0, Number(cfg.injectBudget) || 0)
   const contentBudget = Math.max(0, budget - MEMORY_NATURAL_HINT.length - 1)
-  const core = renderPinnedBlock(coreNotes(readNotes(env)).slice(0, cfg.recallLimit), Math.min(PINNED_TEXT_BUDGET, contentBudget))
+  const cutoff = cfg.expireDays > 0 ? Date.now() - cfg.expireDays * 86400000 : 0
+  const eligible = (note) => isLiveNote(note) && (!cutoff || noteTime(note) >= cutoff)
+  const core = renderPinnedBlock(coreNotes(readNotes(env).filter(eligible)).slice(0, cfg.recallLimit), Math.min(PINNED_TEXT_BUDGET, contentBudget))
   const ids = new Set(core.entries.map((e) => e.id))
   let query = String(prompt).trim()
   let contextQuery = ''
@@ -101,7 +103,7 @@ export async function buildMemoryContext({ prompt = '', previous = '', cfg, env 
   }
   // Re-read after asynchronous recall: a deleted or superseded note cannot leak
   // from an old vector/lexical result into a later tool step.
-  const live = new Map(readNotes(env).filter(isLiveNote).map((n) => [n.id, n]))
+  const live = new Map(readNotes(env).filter(eligible).map((n) => [n.id, n]))
   const currentHits = (hits) => (hits || []).filter((h) => live.has(h.note?.id)).map((h) => ({ ...h, note: live.get(h.note.id) }))
   const picked = fuseRecall(currentHits(lexical), currentHits(semantic), { ...cfg, excludeIds: ids, limit: cfg.recallLimit })
   const lines = [], entries = core.entries.filter((e) => live.has(e.id))

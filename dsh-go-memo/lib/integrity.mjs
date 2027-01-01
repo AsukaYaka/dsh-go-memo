@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 
 // ── 锁参数 ──────────────────────────────────────────────
 // 30 秒：一次正常的写入是毫秒级，超过 30 秒还挂着的锁基本只有一种成因——进程被杀/断电，
@@ -76,7 +77,7 @@ function readLockRecord(key) {
     return { raw, info, mtimeMs }
   } catch (e) {
     if (e.code === 'ENOENT') return null
-    return { raw: '', info: null, mtimeMs: 0 }
+    throw e
   }
 }
 
@@ -99,7 +100,16 @@ function isStale(rec, staleMs, now) {
     // pid 是本进程、但本进程的 held 里没有它 —— 只可能是上次运行（pid 被复用）留下的残骸。
     // 这种情况立刻作废，不用等 30 秒。
     if (Number(rec.info.pid) === process.pid) return true
-    return now - at > staleMs
+    if (now - at <= staleMs) return false
+    // Android may suspend a writer for longer than the lease. Age alone is
+    // not evidence that a process on this host has stopped owning its lock.
+    if ((!rec.info.host || rec.info.host === os.hostname()) && Number(rec.info.pid) > 0) {
+      try { process.kill(Number(rec.info.pid), 0); return false } catch (e) {
+        if (e.code !== 'ESRCH') return false
+      }
+    }
+    if (rec.info.host && rec.info.host !== os.hostname()) return false
+    return true
   }
   // 内容读不出来：靠 mtime。刚被创建的文件 mtime 很新，所以要等，不能立刻抢。
   return now - (rec.mtimeMs || 0) > staleMs
@@ -125,12 +135,14 @@ function breakLock(key, rec) {
 }
 
 function release(key) {
-  const depth = held.get(key) || 0
-  if (depth > 1) {
-    held.set(key, depth - 1)
+  const record = held.get(key)
+  if (!record) return
+  if (record.depth > 1) {
+    record.depth -= 1
     return
   }
   held.delete(key)
+  if (readLockRecord(key)?.raw !== record.raw) return
   try {
     fs.unlinkSync(key)
   } catch {
@@ -145,9 +157,9 @@ function release(key) {
  */
 export function acquireFileLock(lockPath, opts = {}) {
   const key = path.resolve(lockPath)
-  const depth = held.get(key) || 0
-  if (depth > 0) {
-    held.set(key, depth + 1)
+  const record = held.get(key)
+  if (record) {
+    record.depth += 1
     return () => release(key)
   }
 
@@ -165,13 +177,14 @@ export function acquireFileLock(lockPath, opts = {}) {
   for (;;) {
     try {
       const fd = fs.openSync(key, 'wx')
+      const raw = JSON.stringify({ pid: process.pid, at: Date.now(), host: os.hostname(), token: randomUUID() })
       try {
         // 写 pid + 时间戳：崩溃后靠它判断「这把锁是不是死的」。
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), host: os.hostname() }))
+        fs.writeFileSync(fd, raw)
       } finally {
         fs.closeSync(fd)
       }
-      held.set(key, 1)
+      held.set(key, { depth: 1, raw })
       return () => release(key)
     } catch (e) {
       if (e.code !== 'EEXIST') throw e // 权限/磁盘满之类，交给调用方报错，不伪装成「忙」
@@ -179,6 +192,7 @@ export function acquireFileLock(lockPath, opts = {}) {
       holder = describeHolder(rec)
       const now = Date.now()
       if (isStale(rec, staleMs, now)) {
+        if (now - started >= timeoutMs) throw new LockTimeoutError(key, now - started, holder)
         breakLock(key, rec)
         continue // 立刻重试，不睡
       }
@@ -207,6 +221,11 @@ const RAW_SNIPPET = 400
 const RAW_LIMIT = 64 * 1024
 /** 隔离区上限。到了就不再追加，但计数照算 —— 隔离区是给人看的，不该无限长。 */
 const BAD_MAX_BYTES = 512 * 1024
+
+function damagedText(raw) {
+  const oversized = Buffer.byteLength(raw, 'utf8') > RAW_LIMIT
+  return { raw: oversized ? raw.slice(0, RAW_SNIPPET) : raw, oversized }
+}
 
 function fieldProblems(n) {
   const problems = []
@@ -250,11 +269,11 @@ export function parseNoteLines(raw) {
     try {
       value = JSON.parse(s)
     } catch (e) {
-      bad.push({ line: lineNo, raw: s.slice(0, RAW_SNIPPET), reason: `JSON 解析失败：${e.message}` })
+      bad.push({ line: lineNo, ...damagedText(s), reason: `JSON 解析失败：${e.message}` })
       continue
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      bad.push({ line: lineNo, raw: s.slice(0, RAW_SNIPPET), reason: '这一行不是 JSON 对象' })
+      bad.push({ line: lineNo, ...damagedText(s), reason: '这一行不是 JSON 对象' })
       continue
     }
 
@@ -268,9 +287,8 @@ export function parseNoteLines(raw) {
       if (problems.some((p) => p.startsWith('text'))) {
         bad.push({
           line: lineNo,
-          raw: s.slice(0, RAW_SNIPPET),
+          ...damagedText(s),
           reason: `字段不合法：${problems.join('，')}`,
-          oversized: s.length > RAW_LIMIT, // 巨行只留摘要，隔离区不收
         })
         continue
       }
@@ -311,7 +329,7 @@ export function appendQuarantine(badFile, badRows) {
     } catch {
       existing = ''
     }
-    if (existing.length > BAD_MAX_BYTES) return 0 // 隔离区封顶，别为了记账把它撑成第 11 个备份
+    if (Buffer.byteLength(existing, 'utf8') >= BAD_MAX_BYTES) return 0 // 隔离区封顶，别为了记账把它撑成第 11 个备份
     const seen = new Set(
       existing
         .split('\n')
@@ -320,10 +338,14 @@ export function appendQuarantine(badFile, badRows) {
     )
     let added = 0
     let chunk = ''
+    let bytes = Buffer.byteLength(existing, 'utf8')
     for (const row of badRows) {
       const raw = String(row?.raw || '').trim()
       if (!raw || seen.has(raw)) continue
       if (row?.oversized) continue // 畸形巨行不值得进隔离区，报告里有行号
+      const size = Buffer.byteLength(raw + '\n', 'utf8')
+      if (bytes + size > BAD_MAX_BYTES) continue
+      bytes += size
       seen.add(raw)
       chunk += raw + '\n'
       added += 1
@@ -331,7 +353,7 @@ export function appendQuarantine(badFile, badRows) {
     if (!chunk) return 0
     const fd = fs.openSync(badFile, 'a')
     try {
-      fs.writeSync(fd, chunk)
+      fs.writeFileSync(fd, chunk)
       try {
         fs.fsyncSync(fd) // 隔离是为了「事后还能救」，落盘才算数
       } catch {
@@ -373,7 +395,7 @@ export function verifyNotesFile({ file, badFile } = {}) {
 
     const parsed = parseNoteLines(raw)
     report.total = parsed.total
-    report.bad = parsed.bad
+    report.bad = parsed.bad.map((row) => ({ ...row, raw: row.raw.slice(0, RAW_SNIPPET) }))
     report.missingFields = parsed.missing
 
     // id 重复：按行记。第一条算正常，后面的才算重复 —— 不然本来好好的那条也会被标红。

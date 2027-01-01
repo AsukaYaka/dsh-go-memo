@@ -127,7 +127,7 @@ ok('配置默认值', () => {
     recallLimit: 4,
     injectBudget: 1000,
     minScore: 1,
-    minQueryChars: 6,
+    minQueryChars: 2,
     expireDays: 0,
     archiveEvery: 12,
     semantic: 'auto',
@@ -224,7 +224,7 @@ ok('分池检索：kind 过滤不串池', () => {
 })
 
 // ── 注入冷却 ──────────────────────────────────────────
-ok('注入冷却：刚注入过的会被降权而不是消失', () => {
+ok('检索相关性不受上一轮注入次数影响', () => {
   const a = store.addNote({ text: '冷却测试甲：注入冷却的用例', tags: ['工程'] }, env)
   const b = store.addNote({ text: '冷却测试乙：注入冷却的另一个用例', tags: ['工程'] }, env)
   const before = store.searchNotes('注入冷却测试甲', env, 5)
@@ -233,9 +233,7 @@ ok('注入冷却：刚注入过的会被降权而不是消失', () => {
   store.recordInject([a.id], env)
   const after = store.searchNotes('注入冷却测试甲', env, 5)
   const scoreAfter = after.find((h) => h.note.id === a.id)?.score || 0
-  // 冷却只降权（0.35），不会让它彻底搜不到
-  assert.ok(scoreAfter > 0, '冷却后直接搜不到了')
-  assert.ok(scoreAfter < scoreBefore, `冷却没降权：${scoreBefore} → ${scoreAfter}`)
+  assert.equal(scoreAfter, scoreBefore, '相同事实和查询应得到相同相关性')
 })
 
 ok('冷却只记「注入」，检索不触发冷却', () => {
