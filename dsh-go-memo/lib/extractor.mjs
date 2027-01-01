@@ -424,7 +424,7 @@ export function readApiTest(env = process.env) {
  * 发一个最小请求验证「地址 + key + 模型」这套组合能不能用。
  * 不做真实提取（省 token），只让模型回一个字。
  */
-export async function runApiTest(env = process.env, cfg) {
+export async function runApiTest(env = process.env, cfg, signal) {
   const c = cfg || (await import('./config.js')).loadConfig({}, env)
   const api = c.extractApi || {}
   const started = Date.now()
@@ -445,7 +445,7 @@ export async function runApiTest(env = process.env, cfg) {
           max_tokens: 4,
           messages: [{ role: 'user', content: '回复一个字：好' }],
         }),
-        signal: controller.signal,
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       })
       if (!res.ok) {
         let detail = ''

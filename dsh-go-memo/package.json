@@ -1,6 +1,6 @@
 {
   "name": "dsh-go-memo",
-  "version": "0.12.0",
+  "version": "0.13.0-native.1",
   "type": "module",
   "description": "记忆本：长期记忆（工具 + 每轮注入 + 主题/图谱索引 + App 原生面板，一个包全包）",
   "main": "lib/index.js",
@@ -18,7 +18,7 @@
   },
   "dshGo": {
     "v": 1,
-    "minApp": "0.2.0",
+    "minApp": "2.3.3",
     "title": {
       "zh": "记忆本",
       "en": "Memory"
@@ -28,6 +28,23 @@
       "message"
     ],
     "contributes": {
+      "composer.actions": [
+        {
+          "id": "open-memory",
+          "label": {
+            "zh": "记忆本",
+            "en": "Memory"
+          },
+          "icon": "note",
+          "effect": {
+            "type": "open",
+            "page": "panel:memo"
+          },
+          "backends": [
+            "*"
+          ]
+        }
+      ],
       "panels": [
         {
           "id": "memo",
@@ -36,6 +53,9 @@
             "en": "Memory"
           },
           "icon": "note",
+          "backends": [
+            "*"
+          ],
           "placement": [
             "session.tab",
             "chat.panel",
@@ -50,7 +70,10 @@
             "zh": "记到记忆本",
             "en": "Save memory"
           },
-          "icon": "save"
+          "icon": "save",
+          "backends": [
+            "*"
+          ]
         }
       ],
       "turn.note": [
@@ -70,11 +93,11 @@
   "author": "Theicecold <zyllovelys@users.noreply.github.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Theicecold/dsh-go-memo.git"
+    "url": "git+https://github.com/AsukaYaka/dsh-go-memo.git"
   },
-  "homepage": "https://github.com/Theicecold/dsh-go-memo#readme",
+  "homepage": "https://github.com/AsukaYaka/dsh-go-memo#readme",
   "bugs": {
-    "url": "https://github.com/Theicecold/dsh-go-memo/issues"
+    "url": "https://github.com/AsukaYaka/dsh-go-memo/issues"
   },
   "keywords": [
     "dsh",

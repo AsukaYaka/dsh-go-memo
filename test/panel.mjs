@@ -12,6 +12,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'memo-panel-'))
 process.env.DSH_HOME = tmp // panel.js 自己读 process.env，不走 env 参数
 
 const panel = await import('../dsh-go-memo/lib/panel.js')
+const store = await import('../dsh-go-memo/lib/store.js')
 
 let def = null
 let onSave = null
@@ -26,7 +27,7 @@ const ctx = {
     },
   },
 }
-panel.installPanel(ctx)
+const stopPanel = panel.installPanel(ctx)
 
 const file = path.join(tmp, 'memo', 'notes.jsonl')
 const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(JSON.parse)
@@ -50,12 +51,11 @@ ok('面板注册成功，save-message 也接上了', () => {
   assert.equal(typeof def.actions['save-note'], 'function')
 })
 
-ok('首次打开显示支持作者页，继续后消失', () => {
+ok('首次打开直接显示原生导航与记忆，不再拦截赞助', () => {
   const copy = JSON.stringify(def.view())
-  assert.ok(copy.includes('谢谢你用记忆本'))
-  assert.equal(typeof def.actions['support-continue'], 'function')
-  def.actions['support-continue']()
-  assert.ok(!JSON.stringify(def.view()).includes('谢谢你用记忆本'))
+  assert.ok(copy.includes('segmented'))
+  assert.ok(copy.includes('从一条记忆开始'))
+  assert.ok(!copy.includes('谢谢你用记忆本'))
 })
 
 ok('面板 data 初始化设置与搜索表单，不再空白', () => {
@@ -64,7 +64,19 @@ ok('面板 data 初始化设置与搜索表单，不再空白', () => {
     data = value
   })
   assert.ok(data)
-  for (const key of ['enabled', 'autoInject', 'recallLimit', 'semantic', 'semanticMinScore', 'archiveEvery', 'query', 'cat', 'src', 'range', 'feedbackMethod']) {
+  for (const key of [
+    'enabled',
+    'autoInject',
+    'recallLimit',
+    'semantic',
+    'semanticMinScore',
+    'archiveEvery',
+    'query',
+    'cat',
+    'src',
+    'range',
+    'feedbackMethod',
+  ]) {
     assert.ok(key in data, `缺少 data.${key}`)
   }
   def.actions['open-settings']({})
@@ -125,11 +137,17 @@ ok('长按回复按协议传 message 字符串也能保存', () => {
   assert.ok(note.id)
   assert.equal(note.session, 's-long')
   assert.equal(note.evidence, '长按回复保存')
-  assert.ok(JSON.stringify(def.view()).includes('回复正文'), '面板没有停在刚保存条目的详情')
+  assert.ok(
+    JSON.stringify(def.view({ sessionId: 's-long' })).includes('回复正文'),
+    '面板没有停在刚保存条目的详情',
+  )
 })
 
 ok('面板新写的条目立刻出现在首屏，不再显示“还没有记忆”', () => {
-  const r = def.actions['save-note']({}, { value: { text: '首页可见测试条目', kind: 'event', tags: '测试，来源' } })
+  const r = def.actions['save-note'](
+    {},
+    { value: { text: '首页可见测试条目', kind: 'event', tags: '测试，来源' } },
+  )
   assert.equal(r.toast, '已写入')
   const note = read().find((n) => n.text === '首页可见测试条目')
   assert.equal(note.kind, 'event')
@@ -163,13 +181,25 @@ ok('全部设置进入面板：12 项能保存并回读', () => {
   for (const label of ['总开关', '自动注入', '语义检索', '语义命中门槛', '每多少轮提醒归档']) {
     assert.ok(viewText.includes(label), `设置页缺少 ${label}`)
   }
-  const r = def.actions['save-settings']({}, {
-    value: {
-      enabled: 'on', autoInject: 'off', recallLimit: '6', injectBudget: '600', minScore: '3',
-      minQueryChars: '8', expireDays: '30', archiveEvery: '20', semantic: 'off',
-      semanticMinScore: '0.62', extractEvery: '4', extractMinChars: '25',
+  const r = def.actions['save-settings'](
+    {},
+    {
+      value: {
+        enabled: 'on',
+        autoInject: 'off',
+        recallLimit: '6',
+        injectBudget: '600',
+        minScore: '3',
+        minQueryChars: '8',
+        expireDays: '30',
+        archiveEvery: '20',
+        semantic: 'off',
+        semanticMinScore: '0.62',
+        extractEvery: '4',
+        extractMinChars: '25',
+      },
     },
-  })
+  )
   assert.equal(r.toast, '设置已保存，下一轮生效')
   const cfg = JSON.parse(fs.readFileSync(path.join(tmp, 'memo', 'config.json'), 'utf8'))
   assert.equal(cfg.autoInject, false)
@@ -183,7 +213,10 @@ ok('反馈页可打开并保存到本机', () => {
   def.actions['open-feedback']({})
   const viewText = JSON.stringify(def.view())
   assert.ok(viewText.includes('反馈与评论'))
-  const r = def.actions['feedback-submit']({}, { value: { feedback: '这是一条测试反馈', feedbackMethod: 'local' } })
+  const r = def.actions['feedback-submit'](
+    {},
+    { value: { feedback: '这是一条测试反馈', feedbackMethod: 'local' } },
+  )
   assert.equal(r.toast, '已保存到本机 feedback.jsonl')
   assert.ok(fs.readFileSync(path.join(tmp, 'memo', 'feedback.jsonl'), 'utf8').includes('这是一条测试反馈'))
 })
@@ -227,32 +260,133 @@ ok('合并标签先确认、再写库', () => {
   assert.ok(first.toast.includes('再点一次'))
   const second = def.actions['merge-tags']({}, { value: { tagFrom: '旧标签', tagTo: '新标签' } })
   assert.ok(second.toast.includes('已合并'))
-  const rows = fs.readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse)
+  const rows = fs
+    .readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(JSON.parse)
   assert.ok(rows.some((n) => (n.tags || []).includes('新标签')))
   assert.ok(!rows.some((n) => (n.tags || []).includes('旧标签')))
 })
 
 ok('常驻记忆：设为常驻、取消，并在页面显示', () => {
-  const rows = fs.readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse)
+  const rows = fs
+    .readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(JSON.parse)
   const id = rows.find((n) => !n.deleted && !n.supersededBy).id
   def.actions['open-note']({}, { value: { id } })
   const a = def.actions['pin-note']({})
   assert.ok(a.toast.includes('常驻'))
-  assert.equal(fs.readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse).find((n) => n.id === id).pinned, true)
+  assert.equal(
+    fs
+      .readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(JSON.parse)
+      .find((n) => n.id === id).pinned,
+    true,
+  )
   def.actions['open-pinned']({})
   assert.ok(JSON.stringify(def.view()).includes('常驻'))
   def.actions['open-note']({}, { value: { id } })
   const b = def.actions['pin-note']({})
   assert.ok(b.toast.includes('取消'))
-  assert.ok(!fs.readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse).find((n) => n.id === id).pinned)
+  assert.ok(
+    !fs
+      .readFileSync(path.join(tmp, 'memo', 'notes.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(JSON.parse)
+      .find((n) => n.id === id).pinned,
+  )
 })
 
 ok('切换会话后不会沿用上一个会话的面板状态', () => {
   def.view({ sessionId: 'session-a' })
-  def.actions['open-settings']({})
+  def.actions['open-settings']({ sessionId: 'session-a' })
   assert.ok(JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存全部设置'))
   assert.ok(!JSON.stringify(def.view({ sessionId: 'session-b' })).includes('保存全部设置'))
+  assert.ok(
+    JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存全部设置'),
+    '切回原会话应保留状态',
+  )
 })
 
+ok('原生导航动作按会话更新，不污染其他会话', () => {
+  def.actions.navigate({ sessionId: 'session-b' }, { value: { value: 'tidy' } })
+  assert.ok(JSON.stringify(def.view({ sessionId: 'session-b' })).includes('整理记忆'))
+  assert.ok(JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存全部设置'))
+})
+
+ok('详情返回后保留搜索条件和分页', () => {
+  for (let i = 0; i < 14; i += 1)
+    def.actions['save-note']({}, { value: { text: '分页查找测试记录第' + i + '条' } })
+  def.actions.search({}, { value: { query: '分页查找', cat: 'all', src: 'all', range: 'all' } })
+  def.actions['page-next']({})
+  const before = JSON.stringify(def.view())
+  assert.ok(before.includes('第 2 / 2 页'))
+  const view = def.view()
+  const rows = view.children.find((n) => n.type === 'list')
+  def.actions['open-note']({}, { value: rows.items[0].action.args })
+  def.actions['page-back']({})
+  assert.equal(JSON.stringify(def.view()), before)
+})
+
+ok('总开关关闭后标签治理和删除也拒绝写入', () => {
+  def.actions['save-settings']({}, { value: { enabled: 'off' } })
+  const before = fs.readFileSync(file, 'utf8')
+  const result = def.actions['merge-tags']({}, { value: { tagFrom: '旧标签', tagTo: '新标签' } })
+  assert.ok(result.toast.includes('总开关已关闭'))
+  assert.equal(fs.readFileSync(file, 'utf8'), before)
+  def.actions['save-settings']({}, { value: { enabled: 'on' } })
+})
+
+ok('订阅初始化后不发送 API 密钥，并支持清理', () => {
+  def.actions['save-extract-api']({}, { value: { apiKey: 'test-secret-never-echo' } })
+  let data
+  const dispose = def.data({}, (v) => {
+    data = v
+  })
+  assert.equal(data.apiKey, '')
+  assert.ok(!JSON.stringify(def.view()).includes('test-secret-never-echo'))
+  assert.equal(typeof dispose, 'function')
+  dispose()
+})
+
+ok('注入列表使用真正 injected 记录，并拒绝其他会话的全局兜底', () => {
+  const note = read().find((n) => !n.deleted && !n.supersededBy)
+  store.writeLastInject({
+    ts: Date.now(),
+    sessionId: 'inject-a',
+    injected: [{ id: note.id, text: note.text }],
+  })
+  def.actions['open-inject']({ sessionId: 'inject-a' })
+  assert.ok(JSON.stringify(def.view({ sessionId: 'inject-a' })).includes(note.text))
+  def.actions['open-inject']({ sessionId: 'inject-b' })
+  assert.ok(!JSON.stringify(def.view({ sessionId: 'inject-b' })).includes(note.text))
+})
+
+ok('超长正文引导对话修改，避免编辑器截断后覆盖原文', () => {
+  const text = '长正文'.repeat(500)
+  const saved = store.addNote({ text })
+  def.actions['open-note']({}, { value: { id: saved.id } })
+  const result = def.actions['open-edit']({})
+  assert.ok(result.insert.includes(saved.id))
+  assert.equal(read().find((n) => n.id === saved.id).text, text)
+})
+
+ok('首页查看全部清除先前筛选', () => {
+  def.actions.search({}, { value: { query: '不存在的关键词', cat: '不存在的标签' } })
+  def.actions['open-see']({})
+  const result = def.actions['browse-all']({})
+  assert.equal(result.patch.query, '')
+  assert.equal(result.patch.cat, 'all')
+  assert.equal(result.patch.src, 'all')
+  assert.ok(def.view().children.some((node) => node.type === 'list' && node.items.length > 0))
+})
+
+stopPanel()
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(`\n${pass} 项通过${process.exitCode ? '，有失败' : '，全部 OK'}`)

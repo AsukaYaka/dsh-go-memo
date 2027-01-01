@@ -9,6 +9,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { pythonCommand, pythonEnvironment } from './model-install.mjs'
+import { modelDirectory } from './model-files.mjs'
 
 /** 跟 store.js 的 memoRoot 同一条约定；自己算一遍，省得两个模块互相 import 成环。 */
 export function memoRoot(env = process.env) {
@@ -17,7 +19,6 @@ export function memoRoot(env = process.env) {
 }
 
 const SERVICE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'py', 'embed_service.py')
-const MODEL_NAME = 'bge-small-zh'
 
 /** 默认值。5s 是按实测（单次查询 12ms）留的极大余量，正常永远碰不到。 */
 const DEFAULT_TIMEOUT_MS = 5000
@@ -27,8 +28,7 @@ const MAX_CHARS = 4000
 const MAX_CARRIER = 4 * 1024 * 1024 // stdout 半行缓存上限，防对端乱吐字节把内存吃光
 
 function modelDir(env) {
-  const custom = env?.DSH_MEMO_MODEL_DIR ?? process.env.DSH_MEMO_MODEL_DIR
-  return custom || path.join(memoRoot(env), 'models', MODEL_NAME)
+  return modelDirectory({ ...process.env, ...env })
 }
 
 function timeoutMs(env) {
@@ -65,6 +65,7 @@ let queue = Promise.resolve() // 请求串行化：一次只让 sidecar 干一�
 // 模型/依赖坏了时，Python 会立刻报 ready:false。此前只认 ready:true，白白等到 20 秒超时，
 // 而且下一轮再拉一遍。失败后短暂退避，让检索尽快落回词面，而不是反复拉进程。
 let readyFailUntil = 0
+let lastProcessKey = ''
 
 function failAll(p, value) {
   for (const [, item] of p.pending) {
@@ -93,6 +94,14 @@ function teardown(p, why, env) {
 
 /** 拉起 sidecar 并等它报 ready。失败（python 不在、模型烂了、超时）返回 null。 */
 function ensureProc(env) {
+  const key = [modelDir(env), pythonCommand(env), pythonEnvironment(env).PYTHONPATH, ...['model_q8.onnx', 'tokenizer.json', 'config.json'].map((name) => {
+    try { const s = fs.statSync(path.join(modelDir(env), name)); return s.size + ':' + s.mtimeMs } catch { return '' }
+  })].join('|')
+  if (lastProcessKey !== key) {
+    lastProcessKey = key
+    readyFailUntil = 0
+    if (pg) teardown(pg, 'model environment changed', env)
+  }
   if (Date.now() < readyFailUntil) return Promise.resolve(null)
   if (pg && !pg.dead) return pg.ready
   const script = SERVICE
@@ -101,9 +110,9 @@ function ensureProc(env) {
 
   let c
   try {
-    c = spawn(env.DSH_MEMO_PYTHON || 'python3', ['-u', script, modelDir(env)], {
+    c = spawn(pythonCommand(env), ['-u', script, modelDir(env)], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...env, PYTHONIOENCODING: 'utf-8' },
+      env: pythonEnvironment(env),
     })
   } catch (e) {
     dbg(env, 'spawn failed', e?.message)

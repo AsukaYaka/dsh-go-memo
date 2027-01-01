@@ -3,10 +3,19 @@ name: test
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -16,3 +25,46 @@ jobs:
         run: node -v && node -e "require('node:sqlite'); console.log('node:sqlite 可用')"
       - name: 完整测试（npm test）
         run: npm test
+
+  semantic-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      DSH_HOME: ${{ runner.temp }}/memo-semantic
+      # Reproduce an unusable device-wide mirror. The installer must select
+      # ARM64 wheels using its own explicit index and this Python's ABI tags.
+      PIP_INDEX_URL: https://invalid.example/simple
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: 安装 arm64 运行时和模型，执行真实推理
+        run: |
+          node scripts/install-model.mjs
+          node test/semantic-live.mjs
+
+  package:
+    needs: [test, semantic-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: 打包可安装插件
+        working-directory: dsh-go-memo
+        run: |
+          mkdir -p ../artifacts
+          npm pack --pack-destination ../artifacts
+          cd ../artifacts
+          sha256sum *.tgz > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dsh-go-memo-native
+          path: artifacts/*
+          if-no-files-found: error

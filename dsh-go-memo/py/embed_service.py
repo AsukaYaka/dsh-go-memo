@@ -66,8 +66,14 @@ class Embedder:
             from tokenizers import Tokenizer
 
             self.np = np
+            # ARM phones may expose many cores. Bound CPU threads and avoid
+            # affinity probes unavailable inside Android's Linux environment.
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 2
+            options.inter_op_num_threads = 1
             self.session = ort.InferenceSession(
                 f'{model_dir}/model_q8.onnx',
+                sess_options=options,
                 providers=['CPUExecutionProvider'],
             )
             self.tok = Tokenizer.from_file(f'{model_dir}/tokenizer.json')

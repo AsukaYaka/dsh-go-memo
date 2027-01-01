@@ -52,7 +52,7 @@ function currentVersion() {
 function nextVersion(input) {
   const cur = currentVersion()
   if (/^\d+\.\d+\.\d+$/.test(input)) return input
-  const [maj, min, pat] = cur.split('.').map(Number)
+  const [maj, min, pat] = cur.split('-')[0].split('.').map(Number)
   if (input === 'major') return `${maj + 1}.0.0`
   if (input === 'minor') return `${maj}.${min + 1}.0`
   if (input === 'patch') return `${maj}.${min}.${pat + 1}`

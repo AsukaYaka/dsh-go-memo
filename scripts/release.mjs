@@ -24,7 +24,7 @@ function readVersion() {
 function nextVersion(want) {
   const cur = readVersion()
   if (/^\d+\.\d+\.\d+$/.test(want)) return want
-  const [maj, min, pat] = cur.split('.').map(Number)
+  const [maj, min, pat] = cur.split('-')[0].split('.').map(Number)
   if (want === 'major') return `${maj + 1}.0.0`
   if (want === 'minor') return `${maj}.${min + 1}.0`
   if (want === 'patch') return `${maj}.${min}.${pat + 1}`
