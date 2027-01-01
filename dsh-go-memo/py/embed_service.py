@@ -76,9 +76,17 @@ class Embedder:
                 sess_options=options,
                 providers=['CPUExecutionProvider'],
             )
-            self.tok = Tokenizer.from_file(f'{model_dir}/tokenizer.json')
-            self.tok.enable_truncation(max_length=MAX_SEQ)
-            self.tok.enable_padding(pad_id=0, pad_token='[PAD]')
+            tokenizer = Tokenizer.from_file(f'{model_dir}/tokenizer.json')
+            if callable(getattr(tokenizer, 'compile', None)):
+                # Tokenizers v1 separates editable configuration from encoding.
+                from tokenizers import Padding, Truncation
+                tokenizer.truncation = Truncation(max_length=MAX_SEQ)
+                tokenizer.padding = Padding(pad_id=0, pad_token='[PAD]')
+                self.tok = tokenizer.compile()
+            else:
+                tokenizer.enable_truncation(max_length=MAX_SEQ)
+                tokenizer.enable_padding(pad_id=0, pad_token='[PAD]')
+                self.tok = tokenizer
             shape = self.session.get_outputs()[0].shape
             self.dim = int(shape[-1]) if shape and isinstance(shape[-1], int) else 512
         except Exception as e:  # noqa: BLE001 —— 加载失败不退出，留着进程继续报错

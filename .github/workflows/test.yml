@@ -47,6 +47,12 @@ jobs:
         run: |
           node scripts/install-model.mjs
           node test/semantic-live.mjs
+      - name: 验证 Tokenizers 0.x 旧接口
+        env:
+          DSH_HOME: ${{ runner.temp }}/memo-semantic
+        run: |
+          python -m pip --isolated install --only-binary=:all: --no-deps --upgrade --index-url https://pypi.org/simple --target "$DSH_HOME/memo/runtime/python" 'tokenizers==0.22.2'
+          node test/semantic-live.mjs
 
   package:
     needs: [test, semantic-arm64]
