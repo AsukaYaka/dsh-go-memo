@@ -152,7 +152,7 @@ await ok('host 提取：在当前轮给出保存提示，无需等下一条消�
   assert.match(hint.text, /先备份配置/)
 })
 
-await ok('enabled=false：工具仍注册但 execute 全部被拦，自动提取不运行', async () => {
+await ok('enabled=false：工具仍注册，仅删除操作放行，自动提取不运行', async () => {
   const offHome = fs.mkdtempSync(path.join(os.tmpdir(), 'memo-apply-off-'))
   const offEnv = { DSH_HOME: offHome }
   const prevHome = process.env.DSH_HOME
@@ -178,7 +178,7 @@ await ok('enabled=false：工具仍注册但 execute 全部被拦，自动提取
     for (const d of defs) {
       const r = await d.execute({ text: '总开关关闭时不该写入', id: 'm_x', ids: ['m_x'], query: '不该检索', action: 'reject' })
       assert.equal(r.ok, false, `${d.name} 在总开关关闭时仍执行了`)
-      assert.match(r.summary, /总开关已关闭/)
+      if (!['memo_forget', 'memo_candidates'].includes(d.name)) assert.match(r.summary, /总开关已关闭/)
     }
     assert.equal(store.readNotes(offEnv).length, 0, '工具被拦下后仍然写了记忆')
 

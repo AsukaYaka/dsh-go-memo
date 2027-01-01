@@ -1,5 +1,6 @@
 import { readNotes, searchNotes, isLiveNote, noteTime } from './store.js'
 import { recallSemantic, withDeadline } from './semantic.mjs'
+import { classifyFact } from './fact-fields.mjs'
 
 export const PINNED_MAX = 3
 export const PINNED_TEXT_BUDGET = 220
@@ -71,8 +72,16 @@ export function fuseRecall(lexical, semantic, { minScore = 1, semanticMinScore =
 export function coreNotes(notes) {
   const pinned = pickPinnedNotes(notes)
   const ids = new Set(pinned.map((n) => n.id))
-  const profile = notes.filter((n) => isLiveNote(n) && !ids.has(n.id) && ['profile', 'preference'].includes(n.memory?.category))
-    .sort((a, b) => Number(b.ts) - Number(a.ts) || a.id.localeCompare(b.id))
+  const identityKeys = new Map([['preference.reply-language', 0], ['user.name', 1], ['user.home', 2]])
+  const fields = (n) => {
+    const recognized = classifyFact(n.text)
+    return recognized && identityKeys.has(recognized.key) ? recognized : n.memory
+  }
+  // A new hobby should not evict the user's language, name or home from an
+  // unrelated new conversation. Recognize these fields in legacy notes too.
+  const priority = (n) => identityKeys.get(fields(n)?.key) ?? 3
+  const profile = notes.filter((n) => isLiveNote(n) && !ids.has(n.id) && ['profile', 'preference'].includes(fields(n)?.category))
+    .sort((a, b) => priority(a) - priority(b) || Number(b.ts) - Number(a.ts) || a.id.localeCompare(b.id))
   return [...pinned, ...profile].slice(0, PINNED_MAX).map((n) => ({ ...n, pinned: true }))
 }
 

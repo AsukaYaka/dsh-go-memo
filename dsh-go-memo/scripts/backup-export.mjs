@@ -101,6 +101,10 @@ function redactConfig(cfg) {
 }
 
 export function exportBackup(outPath, env = process.env) {
+  return withFileLock(memoFile('notes.jsonl.lock', env), () => exportLocked(outPath, env))
+}
+
+function exportLocked(outPath, env) {
   // 先完整读取并校验 notes/edges，任何坏行都在写文件之前抛错——不留下半份备份。
   const notes = readJsonl(memoFile('notes.jsonl', env), 'notes.jsonl')
   const edges = readJsonl(memoFile('edges.jsonl', env), 'edges.jsonl')
@@ -115,18 +119,46 @@ export function exportBackup(outPath, env = process.env) {
     data,
   }
   fs.mkdirSync(path.dirname(outPath), { recursive: true })
-  fs.writeFileSync(outPath, JSON.stringify(payload))
+  const tmp = `${outPath}.tmp.${process.pid}`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 })
+    fs.renameSync(tmp, outPath)
+  } finally {
+    try { fs.unlinkSync(tmp) } catch {}
+  }
   return { path: outPath, counts: payload.counts, bytes: fs.statSync(outPath).size }
 }
 
 export function readBackup(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
   if (raw?.format !== FORMAT) throw new Error('不是记忆本备份文件（format 不匹配）')
-  if (Number(raw.version) > VERSION) throw new Error(`备份版本 ${raw.version} 比当前程序新，先升级`)
+  if (!Number.isInteger(raw.version) || raw.version !== VERSION) throw new Error(`不支持的备份版本 ${raw.version}，请核对文件或升级插件`)
+  if (!raw.data || typeof raw.data !== 'object' || Array.isArray(raw.data)) throw new Error('备份缺少有效数据')
   const sum = checksumOf(raw.data)
   if (sum !== raw.checksum) throw new Error('校验失败：文件可能损坏或被改过')
   const notes = raw.data?.notes
   if (!Array.isArray(notes)) throw new Error('备份里没有 notes 数组')
+  const edges = raw.data.edges ?? []
+  if (!Array.isArray(edges)) throw new Error('备份里的 edges 不是数组')
+  const ids = new Set()
+  for (const [i, note] of notes.entries()) {
+    const invalid = (reason) => { throw new Error(`备份第 ${i + 1} 条记忆无效：${reason}`) }
+    if (!note || typeof note !== 'object' || Array.isArray(note)) invalid('不是对象')
+    if (typeof note.id !== 'string' || !note.id.trim()) invalid('缺少 id')
+    if (ids.has(note.id)) invalid('id 重复')
+    ids.add(note.id)
+    if (typeof note.text !== 'string' || !note.text.trim()) invalid('缺少正文')
+    if (typeof note.ts !== 'number' || !Number.isFinite(note.ts)) invalid('记录时间不是有效数字')
+    for (const key of ['tags', 'aliases']) {
+      if (note[key] !== undefined && (!Array.isArray(note[key]) || note[key].some((item) => typeof item !== 'string'))) invalid(`${key} 必须是文字数组`)
+    }
+    if (note.memory !== undefined && (!note.memory || typeof note.memory !== 'object' || Array.isArray(note.memory))) invalid('记忆属性不是对象')
+  }
+  for (const [i, edge] of edges.entries()) {
+    if (!edge || typeof edge !== 'object' || Array.isArray(edge) || ['src', 'dst', 'rel'].some((key) => typeof edge[key] !== 'string' || !edge[key].trim())) throw new Error(`备份第 ${i + 1} 条关系无效`)
+  }
+  if (raw.counts && (raw.counts.notes !== notes.length || raw.counts.edges !== undefined && raw.counts.edges !== edges.length)) throw new Error('备份数量与实际内容不符')
+  if (typeof raw.exportedAt !== 'number' || !Number.isFinite(raw.exportedAt) || !Number.isFinite(new Date(raw.exportedAt).getTime())) throw new Error('备份导出时间无效')
   return raw
 }
 
@@ -168,14 +200,37 @@ export function importBackup(file, { dryRun = false, env = process.env } = {}) {
   const lockPath = memoFile('notes.jsonl.lock', env)
   return withFileLock(lockPath, () => {
     const backupDir = snapshotCurrent(env)
-    const writeAtomic = (name, rows) => {
-      const tmp = path.join(dir, `${name}.import.${process.pid}`)
-      fs.writeFileSync(tmp, rows.map((n) => JSON.stringify(n)).join('\n') + (rows.length ? '\n' : ''))
-      fs.renameSync(tmp, path.join(dir, name))
+    const files = [['notes.jsonl', notes], ['edges.jsonl', edges]].map(([name, rows]) => ({
+      target: path.join(dir, name),
+      tmp: path.join(dir, `${name}.import.${process.pid}`),
+      old: null,
+      committed: false,
+      text: rows.map((n) => JSON.stringify(n)).join('\n') + (rows.length ? '\n' : ''),
+    }))
+    try {
+      // Both writes must succeed before replacing either source. Disk full on
+      // edges must not leave newly imported notes paired with old relations.
+      for (const f of files) {
+        try { f.old = fs.readFileSync(f.target) } catch (error) { if (error.code !== 'ENOENT') throw error }
+        fs.writeFileSync(f.tmp, f.text, { mode: 0o600 })
+      }
+      for (const f of files) {
+        fs.renameSync(f.tmp, f.target)
+        f.committed = true
+      }
+    } catch (error) {
+      const failed = []
+      for (const f of files.filter((f) => f.committed).reverse()) {
+        try {
+          if (f.old === null) fs.unlinkSync(f.target)
+          else { fs.writeFileSync(f.tmp, f.old, { mode: 0o600 }); fs.renameSync(f.tmp, f.target) }
+        } catch { failed.push(f.target) }
+      }
+      if (failed.length) throw new Error(`备份导入失败，恢复原文件也失败，请从 ${backupDir} 恢复：${error.message}`)
+      throw error
+    } finally {
+      for (const f of files) { try { fs.unlinkSync(f.tmp) } catch {} }
     }
-    writeAtomic('notes.jsonl', notes)
-    // 备份里没有边也要覆盖成空，不能留下旧关系连到已不存在的 id。
-    writeAtomic('edges.jsonl', edges)
     return { notes: notes.length, live, edges: edges.length, snapshotDir: backupDir }
   })
 }

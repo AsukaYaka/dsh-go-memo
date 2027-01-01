@@ -34,7 +34,7 @@ import { readCandidates, acceptCandidate, setCandidateState, readApiTest, runApi
 import { exportBackup, importBackup } from '../scripts/backup-export.mjs'
 
 const PROJECT = 'https://github.com/AsukaYaka/dsh-go-memo'
-const BLOCKED = '记忆本总开关已关闭，请到「全部设置」开启'
+const BLOCKED = '记忆本总开关已关闭，请到「设置」继续使用'
 const splitTags = (value) =>
   [
     ...new Set(
@@ -364,6 +364,7 @@ function controller(s, scope, notify) {
       }),
     restore: () =>
       confirm('restore:' + s.openId, '再点一次，恢复这条记忆', () => {
+        if (note()?.supersededBy) return toast('这是已被更新的旧版本，请打开当前记忆')
         if (!setDeleted(s.openId, false)) return toast('恢复失败')
         return { ...actions['page-back'](), ...toast('已恢复这一条') }
       }),
@@ -761,9 +762,7 @@ function controller(s, scope, notify) {
     'save-note',
     'save-edit',
     'pin-note',
-    'forget',
     'restore',
-    'purge',
     'add-tag',
     'remove-tag',
     'set-kind',
@@ -772,9 +771,6 @@ function controller(s, scope, notify) {
     'bulk-tag-apply',
     'cand-accept',
     'cand-accept-edit',
-    'cand-reject',
-    'dup-drop',
-    'dup-drop-a',
     'backup-import',
   ])
   return Object.fromEntries(

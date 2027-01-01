@@ -326,7 +326,7 @@ ok('详情返回后保留搜索条件和分页', () => {
   assert.equal(JSON.stringify(def.view()), before)
 })
 
-ok('总开关关闭后标签治理和删除也拒绝写入', () => {
+ok('总开关关闭后标签治理仍拒绝写入', () => {
   def.actions['save-settings']({}, { value: { enabled: 'off' } })
   const before = fs.readFileSync(file, 'utf8')
   const result = def.actions['merge-tags']({}, { value: { tagFrom: '旧标签', tagTo: '新标签' } })

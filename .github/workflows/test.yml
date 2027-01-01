@@ -13,14 +13,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        include:
+          - os: ubuntu-latest
+            node: '24'
+          - os: ubuntu-24.04-arm
+            node: '24'
+          - os: ubuntu-latest
+            node: '22.13.0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
       - name: 环境信息
         run: node -v && node -e "require('node:sqlite'); console.log('node:sqlite 可用')"
       - name: 完整测试（npm test）
@@ -29,7 +35,7 @@ jobs:
         run: node scripts/eval-public.mjs artifacts/memory-evaluation.json
       - uses: actions/upload-artifact@v7
         with:
-          name: memory-evaluation-${{ runner.arch }}
+          name: memory-evaluation-${{ runner.arch }}-node${{ matrix.node }}
           path: artifacts/memory-evaluation.json
           if-no-files-found: error
 

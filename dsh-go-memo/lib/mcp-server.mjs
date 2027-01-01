@@ -9,7 +9,7 @@ import { MEMORY_POLICY, isPrivateMessage } from './memory.mjs'
 import { setEventSources } from './store.js'
 
 const ALLOWED = new Set(['memo_context', 'memo_remember', 'memo_search', 'memo_get', 'memo_update', 'memo_forget', 'memo_list'])
-const READ_ONLY = new Set(['memo_context', 'memo_search', 'memo_get', 'memo_list'])
+const READ_ONLY = new Set(['memo_search', 'memo_get', 'memo_list'])
 const PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18']
 const LIMIT = 256 * 1024
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
@@ -58,7 +58,7 @@ export function createServer(env = process.env) {
           protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : '2025-06-18',
           capabilities: { tools: {} },
           serverInfo: { name: 'dsh-go-memo', version: VERSION },
-          instructions: '每轮处理用户请求前先调用 memo_context，query 使用当前用户问题。按 memo_context 返回的当前设置决定是否自动保存。' + (['auto', 'host'].includes(config().extract) ? MEMORY_POLICY : '自动记忆已关闭，仅在用户明确要求时保存。'),
+          instructions: '每轮处理用户请求前先调用 memo_context，query 使用当前用户问题原文，不要改写或补充事实。智能记忆模式会即时保存其中明确的事实。按 memo_context 返回的当前设置决定是否自动保存。' + (['auto', 'host'].includes(config().extract) ? MEMORY_POLICY : '自动记忆已关闭，仅在用户明确要求时保存。'),
         }
         break
       case 'ping': result = {}; break

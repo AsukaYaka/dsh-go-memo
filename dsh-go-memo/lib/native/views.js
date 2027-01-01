@@ -98,7 +98,7 @@ function paged(notes, state, message = '试试其他关键词，或清除筛选�
 function memoryStatus(cfg) {
   if (!cfg.enabled) return {
     title: '记忆已暂停', tone: 'muted',
-    detail: '暂不保存，也不自动使用记忆。已有内容还在，随时可以继续。',
+    detail: '暂不保存，也不自动使用记忆。已有内容仍可查看、忘记或移除，随时可以继续。',
   }
   if (!cfg.autoInject) return {
     title: '自动补充背景已关闭', tone: 'warn',
@@ -392,7 +392,9 @@ function detail(m) {
     ),
     s.confirm === 'forget:' + n.id && callout('确认后，这条不再用于后续回答，并移入回收站。旧版本和已有备份可能保留。', 'warn'),
     s.confirm === 'purge:' + n.id && callout('确认后从当前记忆库移除。为防误删会保留本机快照，已有备份不会一起删除。', 'warn'),
-    s.confirm === 'restore:' + n.id && callout('确认后，这条将重新参与后续回答的背景检索。'),
+    s.confirm === 'restore:' + n.id && callout(n.supersededBy
+      ? '这是已被更新的旧版本，请打开当前记忆。'
+      : '确认后，这条将重新参与后续回答的背景检索。'),
     s.confirm && actions(button('取消操作', 'cancel-confirm', 'clear')),
     active && fold(
       '更多操作',
@@ -416,7 +418,7 @@ function detail(m) {
       caption('记录编号：' + n.id),
     ),
     n.deleted && actions(
-      button(s.confirm === 'restore:' + n.id ? '确认恢复' : '恢复这条', 'restore', 'refresh'),
+      !n.supersededBy && button(s.confirm === 'restore:' + n.id ? '确认恢复' : '恢复这条', 'restore', 'refresh'),
       button(s.confirm === 'purge:' + n.id ? '确认从库中移除' : '从库中移除', 'purge', 'delete'),
     ),
   ]
@@ -751,7 +753,8 @@ function secondary(m) {
         callout('将给 ' + (s.bulk?.ids.length || 0) + ' 条记忆添加「' + (s.bulk?.tag || '') + '」。'),
         { type: 'confirm', id: 'bulk-tag-apply', confirmLabel: '确认添加', cancelLabel: '取消' },
       ]
-    case 'backups':
+    case 'backups': {
+      const page = pageOf(m.backups, s)
       return [
         heading('备份与导出'),
         caption('导出到 Download/DSH-Go，可复制到其他设备。完整备份可再次导入。'),
@@ -762,8 +765,7 @@ function secondary(m) {
         heading('从备份导入'),
         m.backups.length
           ? list(
-              m.backups
-                .slice(0, 30)
+              page.items
                 .map((b) =>
                   link(
                     b.name,
@@ -774,8 +776,16 @@ function secondary(m) {
                 ),
             )
           : caption('导出目录还没有完整备份。'),
+        page.pages > 1 && stack(
+          caption('第 ' + (page.index + 1) + ' / ' + page.pages + ' 页 · 共 ' + m.backups.length + ' 份备份'),
+          actions(
+            page.index > 0 && button('上一页', 'page-prev', 'reply'),
+            page.index + 1 < page.pages && button('下一页', 'page-next', 'more'),
+          ),
+        ),
         back(),
       ]
+    }
     case 'backup-detail':
       return [
         heading('导入备份'),

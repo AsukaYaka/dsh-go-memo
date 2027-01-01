@@ -1,6 +1,6 @@
 # 记忆本 0.14.0-preview.2
 
-本安装包由 AsukaYaka/dsh-go-memo 的 GitHub Actions 生成，未发布 npm。界面重构分支未另发版本号；请以同一构建产物中的 build-info.json 核对具体提交。包名仍是 dsh-go-memo，升级会替换同名插件。保留原有 notes.jsonl 和配置，不进行破坏性迁移。
+本安装包由 AsukaYaka/dsh-go-memo 的 GitHub Actions 生成，未发布 npm。后续审查修复未另发版本号；请以同一构建产物中的 build-info.json 核对具体提交。包名仍是 dsh-go-memo，升级会替换同名插件。保留原有 notes.jsonl 和配置，不进行破坏性迁移。
 
 ## 安装
 
@@ -14,6 +14,8 @@
 
 4. 在「引擎」页重启引擎。打开输入框上方「记忆本」，即可看到「记忆、全部、设置」三个入口和真实运行状态。升级保留旧设置；原来关闭的功能需要在面板中主动开启。
 5. Codex、Claude 等外部 Agent 新建会话，重新发现 memo MCP 工具。
+
+智能记忆模式下，外部 memo_context 使用用户原文时也会同步保存明确事实；不要传搜索改写或模型推断。
 
 需要 Node 22.13+、DSH Go 2.3.3+ 与兼容的本机桥接。默认无需额外 API Key，也不要求下载语义模型。手机上无需编译。
 
@@ -33,4 +35,4 @@
 
 ## 验证边界
 
-Actions 在 x64 和 ARM64 跑完整回归，ARM64 另安装本地模型并实际推理后才打包。公开合成评测报告单独放在 memory-evaluation-X64 / ARM64 产物中。小型合成集只检查回归与无答案噪音，不是任意语言、任意模型或真实用户分布的准确率承诺。
+Actions 在 Node 24 的 x64/ARM64 和最低 Node 22.13 跑完整回归，ARM64 另安装本地模型并实际推理后才打包。公开合成评测报告单独放在 memory-evaluation-X64-node* / ARM64-node* 产物中。小型合成集只检查回归与无答案噪音，不是任意语言、任意模型或真实用户分布的准确率承诺。

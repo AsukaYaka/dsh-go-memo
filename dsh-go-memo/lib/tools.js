@@ -8,7 +8,7 @@ import { semanticStatus, findSimilarPairs, recallSemantic } from './semantic.mjs
 import { loadCards, rebuildCards, eventDate } from './cards.mjs'
 import { findContradictions } from './contradictions.mjs'
 import { readCandidates, setCandidateState, acceptCandidate } from './extractor.mjs'
-import { rememberFact, MEMORY_POLICY, PRIVATE_TURN_POLICY, hasSecret, isPrivateMessage } from './memory.mjs'
+import { rememberFact, captureUserMemory, MEMORY_POLICY, PRIVATE_TURN_POLICY, hasSecret, isPrivateMessage } from './memory.mjs'
 import { buildMemoryContext } from './recall.mjs'
 
 const textOut = (body) => [{ type: 'text', text: String(body ?? '') }]
@@ -78,25 +78,34 @@ const REMEMBER_OUT = { ...OUT, presentationMeta: rememberPresentationMeta }
 
 export function registerTools(tools, deps) {
   const { env, warn } = deps
-  const DISABLED_SUMMARY = '记忆本总开关已关闭，请到记忆本面板 → 整理 → 全部设置开启。'
+  const DISABLED_SUMMARY = '记忆本总开关已关闭，请到记忆本 → 设置开启使用记忆。'
   const reg = (definition) => {
     const execute = definition.execute
     try {
       // 总开关在每次执行前现查，而不是注册时决定：关掉后工具仍然存在，
-      // 但任何读写/检索都不执行，只回一句明确提示。这样面板一开就立刻恢复，
+      // 保存和检索停止，用户明确发起的遗忘和拒绝候选仍可执行。开启后立即恢复，
       // 也不用重启引擎重新注册。
       tools.register({
         ...definition,
         async execute(...args) {
-          if (deps.config?.()?.enabled === false) {
+          const [input, runtime] = args
+          const removesFact = definition.name === 'memo_forget' && input?.restore !== true
+            || definition.name === 'memo_candidates' && input?.action === 'reject'
+          if (deps.config?.()?.enabled === false && !removesFact) {
             return { ok: false, disabled: true, summary: DISABLED_SUMMARY }
           }
-          const [input, runtime] = args
           const writesFact = ['memo_remember', 'memo_update', 'memo_merge', 'memo_link'].includes(definition.name)
             || definition.name === 'memo_forget' && input?.restore === true
             || definition.name === 'memo_candidates' && input?.action === 'accept'
           if (writesFact && deps.canRecord?.(runtime) === false) {
             return { ok: false, private: true, summary: PRIVATE_TURN_POLICY }
+          }
+          // Labels, aliases and provenance are persisted alongside the body.
+          // A credential must not bypass the existing body check via metadata.
+          const persisted = ['text', 'tags', 'aliases', 'evidence', 'note']
+            .flatMap((key) => Array.isArray(input?.[key]) ? input[key] : [String(input?.[key] || '')])
+          if (writesFact && (persisted.some(hasSecret) || isPrivateMessage(input?.text || ''))) {
+            return { ok: false, summary: '未保存：内容包含凭据或用户要求不记录的内容。' }
           }
           return execute.apply(definition, args)
         },
@@ -184,10 +193,10 @@ export function registerTools(tools, deps) {
 
   reg({
     name: 'memo_context',
-    description: '每轮回答前调用：按当前问题补充跨对话记忆，包括稳定偏好和相关事实。新会话也应先调用。结果带出处，没命中时不猜测。复杂背景可继续 memo_search / memo_get。',
+    description: '每轮回答前调用：用用户当前问题原文补充跨对话记忆，包括稳定偏好和相关事实。智能记忆模式还会保存其中明确的用户事实；其它模式不自动保存。新会话也应先调用。结果带出处，没命中时不猜测。复杂背景可继续 memo_search / memo_get。',
     parameters: {
       type: 'object', additionalProperties: false,
-      properties: { query: { type: 'string', description: '用户当前问题，保留人物、项目和具体关键词' } },
+      properties: { query: { type: 'string', description: '用户当前问题原文，不要改写、补充或推断用户事实；保留人物、项目和具体关键词' } },
       required: ['query'],
     },
     output: OUT,
@@ -195,11 +204,12 @@ export function registerTools(tools, deps) {
       const cfg = deps.config?.() || {}
       const query = String(args?.query || '')
       deps.onContext?.(query, runtime)
+      const saved = deps.canRecord?.(runtime) === false ? [] : captureUserMemory(query, { env, cfg, session: deps.session(runtime) })
       const policy = isPrivateMessage(query) || deps.canRecord?.(runtime) === false ? PRIVATE_TURN_POLICY
         : cfg.extract === 'auto' || cfg.extract === 'host' ? MEMORY_POLICY : '自动记忆已关闭，仅在用户明确要求时保存。'
       const result = await buildMemoryContext({ prompt: query.slice(0, 2000), env, cfg })
       recordHits(result.entries.map((e) => e.id), env)
-      return { hits: result.entries.length, via: result.via, summary: (result.text || '没有找到相关的跨对话记忆，不要据此猜测。') + '\n' + policy }
+      return { hits: result.entries.length, saved: saved.length, via: result.via, summary: (saved.length ? '本轮已记住 ' + saved.length + ' 条明确事实。\n' : '') + (result.text || '没有找到相关的跨对话记忆，不要据此猜测。') + '\n' + policy }
     },
   })
 

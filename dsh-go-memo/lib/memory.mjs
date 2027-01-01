@@ -1,6 +1,7 @@
 // Local, conservative capture. Only first-person assertions and explicit requests;
 // richer extraction belongs to the conversation model, never to guessed facts.
-import { createHash } from 'node:crypto'
+import { classifyFact, factDigest, refreshFactMetadata } from './fact-fields.mjs'
+export { classifyFact } from './fact-fields.mjs'
 import { addNote, updateNote, readNotes, isLiveNote, memoFile, normalize } from './store.js'
 import { withFileLock } from './integrity.mjs'
 
@@ -8,33 +9,9 @@ export const MEMORY_POLICY = '记忆本已连接，记忆跨对话保留。回�
 
 export const isPrivateMessage = (text) => /(?:不要|别|不用|不许)(?:保存|记录|记住|记下|记忆|记)|do(?:n't| not) (?:remember|save|store)|off.the.record|临时对话|无痕对话/i.test(String(text))
 export const PRIVATE_TURN_POLICY = '本轮用户要求不记录。不要调用记忆保存、更新或恢复工具，不保存本轮事实；仍可按用户要求遗忘已有记忆。'
-export const hasSecret = (text) => /(?:密码|口令|验证码|私钥|助记词|api[ _-]?key|access[ _-]?token|password|passcode|secret\s*key)\s*(?:[是为:=：]|\bis\b|(?=[A-Za-z0-9+/=]{4,}))|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{15,}|AKIA[A-Z0-9]{16})\b|-----BEGIN .*PRIVATE KEY-----/i.test(String(text))
-const digest = (text) => createHash('sha256').update(normalize(text)).digest('hex').slice(0, 20)
-
-// Keys identify a single mutable attribute; arbitrary preferences never overwrite
-// one another just because both contain the word “喜欢”.
-export function classifyFact(text) {
-  const s = String(text || '').trim().replace(/[。.!！]+$/, '')
-  const slots = [
-    ['user.name', 'profile', /^(?:我叫|我的名字是|用户(?:叫|的名字是))\s*(.{1,30})$/u, '用户的名字是', ['姓名', '名字', '称呼']],
-    ['user.home', 'profile', /^(?:我|用户)(?:现在|目前)?(?:居住在|住在)\s*(.{1,50})$/u, '用户住在', ['居住地', '住址', '城市']],
-    ['user.name', 'profile', /^(?:my name is|User name:)\s+(.{1,50})$/i, 'User name: ', ['name']],
-    ['user.home', 'profile', /^(?:I (?:currently )?live in|User (?:currently )?lives in)\s+(.{1,70})$/i, 'User lives in ', ['home', 'city']],
-    ['preference.reply-language', 'preference', /^(?:以后|今后|请|始终|一直|默认|都|给我|回答时|回复时|跟我|和我|只|用|使用|以|\s)*(中文|英文|简体中文|繁体中文|英语)(?:回答|回复|交流|沟通)(?:我|问题|就好|即可|吧|就行|\s)*$/u, '用户希望用', ['回复语言', '语言', '回答偏好']],
-    ['preference.reply-language', 'preference', /^(?:(?:please |always )?(?:answer|respond|reply)(?: to me)? in|User prefers replies in) (Chinese|English|Japanese|Spanish)$/i, 'User prefers replies in ', ['language', 'reply preference']],
-  ]
-  for (const [key, category, re, prefix, aliases] of slots) {
-    const match = s.match(re)
-    if (match && !/[，,；;？?。!！\n]|还是|假如|假设|如果|打算|\b(?:but|because|when|and|or)\b/i.test(match[1])) {
-      return { key, category, text: prefix + match[1] + (key === 'preference.reply-language' && !/^User/.test(prefix) ? '回答' : ''), aliases }
-    }
-  }
-  if (/^(?:我(?:更|最|一直)?(?:喜欢|偏好|习惯|不喜欢|讨厌)|用户(?:更|最|一直)?(?:喜欢|偏好|习惯|不喜欢|讨厌))/.test(s) || /^(?:I (?:prefer|like|dislike|love|hate)|User (?:prefers|likes|dislikes|loves|hates))\b/i.test(s)) {
-    const canonical = s.replace(/^我/, '用户').replace(/^I (prefer|like|dislike|love|hate)\b/i, 'User $1s')
-    return { key: 'preference.' + digest(canonical), category: 'preference', text: canonical, aliases: ['偏好', 'preference'] }
-  }
-  return null
-}
+// Recognize credential labels in both languages; a bare token/secret assignment
+// is as sensitive as the more verbose "access token" or "secret key" spelling.
+export const hasSecret = (text) => /(?:密码|口令|验证码|私钥|密钥|助记词|(?:API|访问|授权|刷新)?\s*令牌|\b(?:api[ _-]?key|(?:(?:access|refresh|auth|bearer)[ _-]?)?token|password|passcode|passphrase|secret(?:[ _-]?key)?|client[ _-]?secret)\b)\s*(?:[是为:=：]|\bis\b|(?=[A-Za-z0-9+/=]{4,}))|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{15,}|github_pat_[\w]{20,}|hf_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b|\bBearer\s+[A-Za-z0-9._~+/-]{8,}=?|-----BEGIN .*PRIVATE KEY-----/i.test(String(text))
 
 export function captureFacts(prompt) {
   const raw = String(prompt || '').trim()
@@ -56,7 +33,7 @@ export function captureFacts(prompt) {
     if (explicit || rule) {
       // Preserve the statement verbatim; never infer a personality trait from it.
       const text = s.replace(/^我(?=[的住叫是在有])/u, '用户')
-      return [{ key: (rule ? 'rule.' : 'statement.') + digest(text), category: rule ? 'preference' : 'fact', text, aliases: [], explicit: !!explicit }]
+      return [{ key: (rule ? 'rule.' : 'statement.') + factDigest(text), category: rule ? 'preference' : 'fact', text, aliases: [], explicit: !!explicit }]
     }
     return []
   })
@@ -71,12 +48,17 @@ export function rememberFact(input, env = process.env, { passive = false } = {})
     const all = readNotes(env)
     const live = all.filter(isLiveNote)
     const exact = live.find((n) => normalize(n.text) === normalize(text))
-    if (exact) return { ...exact, duplicate: true }
+    // Reconcile every live value in a mutable slot, including legacy notes that
+    // predate metadata. An exact match must not leave a conflicting value live.
+    const sameKey = memory?.key ? live.filter((n) => refreshFactMetadata(n.text, n.memory)?.key === memory.key) : []
+    const conflicts = sameKey.filter((n) => n.id !== exact?.id)
+    const metadataCurrent = !memory?.key || exact?.memory?.key === memory.key
+    if (exact && !conflicts.length && metadataCurrent) return { ...exact, duplicate: true }
     // A forgotten fact must not return merely because the model repeats it later.
     if (passive && all.some((n) => n.deleted && normalize(n.text) === normalize(text))) return null
-    const old = memory?.key && live.find((n) => (n.memory?.key || classifyFact(n.text)?.key) === memory.key)
+    const old = exact || sameKey[0]
     if (old) {
-      const result = updateNote(old.id, { ...input, memory, text }, env)
+      const result = updateNote(old.id, { ...input, memory, text }, env, { replaceIds: sameKey.map((n) => n.id) })
       return result?.note ? { ...result.note, replaced: result.replaced } : null
     }
     return addNote({ ...input, memory, text }, env)

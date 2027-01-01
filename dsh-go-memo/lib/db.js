@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { memoRoot, memoFile, readNotes, tokens } from './store.js'
+import { withFileLock } from './integrity.mjs'
 
 const TOPIC_DEFAULTS = {
   version: 1,
@@ -277,23 +278,39 @@ export const RELS = ['depends', 'conflicts', 'refines', 'synonym', 'same-topic']
 
 export function link(src, dst, rel, note, env) {
   if (!src || !dst || !RELS.includes(rel)) return null
-  // 同一条边重复建没有意义（v0.10.0 首次铺边时踩到过：同一对记忆出现两条 depends）
-  if (fs.existsSync(edgesPath(env))) {
-    for (const line of fs.readFileSync(edgesPath(env), 'utf8').split('\n')) {
-      const s = line.trim()
-      if (!s) continue
-      try {
-        const e = JSON.parse(s)
-        if (e.src === src && e.dst === dst && e.rel === rel) return { ...e, duplicate: true }
-      } catch {
-        /* 坏行忽略 */
+  try {
+    // Imports replace notes and edges as one dataset. Use the same source lock
+    // so an edge cannot be appended into a backup/import's partial snapshot.
+    return withFileLock(memoFile('notes.jsonl.lock', env), () => {
+      if (fs.existsSync(edgesPath(env))) {
+        for (const line of fs.readFileSync(edgesPath(env), 'utf8').split('\n')) {
+          const s = line.trim()
+          if (!s) continue
+          try {
+            const e = JSON.parse(s)
+            if (e.src === src && e.dst === dst && e.rel === rel) return { ...e, duplicate: true }
+          } catch {
+            /* 坏行忽略 */
+          }
+        }
       }
-    }
+      fs.mkdirSync(memoRoot(env), { recursive: true })
+      const line = JSON.stringify({ src, dst, rel, note: clip(note || '', 120), ts: Date.now() })
+      const fd = fs.openSync(edgesPath(env), 'a+', 0o600)
+      try {
+        const size = fs.fstatSync(fd).size
+        const last = Buffer.alloc(1)
+        const separate = size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10
+        fs.writeFileSync(fd, (separate ? '\n' : '') + line + '\n')
+        try { fs.fsyncSync(fd) } catch { /* unsupported filesystems */ }
+      } finally {
+        fs.closeSync(fd)
+      }
+      return { src, dst, rel }
+    })
+  } catch {
+    return null
   }
-  fs.mkdirSync(memoRoot(env), { recursive: true })
-  const line = JSON.stringify({ src, dst, rel, note: clip(note || '', 120), ts: Date.now() })
-  fs.appendFileSync(edgesPath(env), line + '\n')
-  return { src, dst, rel }
 }
 
 function clip(s, n) {

@@ -95,10 +95,16 @@ export function apply(ctx, liveConfig = {}) {
   }
   const extractTurn = (st) => {
     const cfg = getConfig(), generation = st.generation
-    if (disposed || cfg.enabled === false || cfg.extract !== 'api' || st.private || !st.prompt || st.extracted === generation) return
+    if (disposed || cfg.enabled === false || cfg.extract !== 'api' || st.private || st.admitted === false || !st.prompt || st.extracted === generation) return
     st.extracted = generation
     // No transcript is sent unless API extraction was explicitly configured.
-    maybeExtract({ prompt: st.prompt, reply: st.reply, turn: st.turns, session: st.sid, env, cfg })
+    maybeExtract({ prompt: st.prompt, reply: st.reply, turn: st.turnNo || st.turns, session: st.sid, env, cfg,
+      isCurrent: () => {
+        const current = getConfig()
+        return !disposed && current.enabled !== false && current.extract === 'api'
+          && JSON.stringify(current.extractApi) === JSON.stringify(cfg.extractApi)
+      },
+    })
       .catch((e) => warn('提取暂未完成：' + e.message))
   }
 
@@ -113,29 +119,74 @@ export function apply(ctx, liveConfig = {}) {
     })
   } catch (e) { warn('工具注册失败：' + e.message) }
 
+  // DSH claims inbox input before assembling a request, but only commits its
+  // user/message afterwards. Prepare recall/privacy at claim time; saving still
+  // waits for admission so rejected or cancelled input never becomes memory.
+  const preparePrompt = (st, text, messageId = '') => {
+    extractTurn(st) // fallback for older hosts which omit turn/end
+    if (st.prompt && st.admitted !== false && !st.private && !isFollowUpPrompt(st.prompt) && st.prompt.length >= 6) st.previous = st.prompt
+    st.prompt = text; st.reply = ''; st.generation += 1
+    st.recall = null; st.resultKey = ''; st.recordedKey = ''; st.finished = false
+    st.private = isPrivateMessage(text) || st.privacyTurn > 0 && st.turnPrivate; st.admitted = false; st.saved = []
+    st.pending = new Map(messageId ? [[messageId, text]] : []); st.pendingTurn = 0
+    if (st.private) st.previous = ''
+  }
+  try {
+    ctx.on('agent/inbox/claimed', (event) => {
+      if (disposed || event?.message?.source?.kind !== 'user') return
+      const sid = sessionIdOf(event.agent?.session || event.agent)
+      const text = extractText(event.message.content)
+      if (!sid || !text) return
+      const st = stateOf(sid), id = String(event.message.id || ''), turn = Number(event.turn)
+      if (Number.isFinite(turn) && turn > 0) {
+        if (st.privacyTurn !== turn) st.turnPrivate = false
+        st.privacyTurn = turn
+        st.turnPrivate ||= isPrivateMessage(text)
+      }
+      // Several user messages may be claimed for one request. The complete
+      // batch supplies recall, and a private message protects that whole batch.
+      if (!st.finished && st.admitted === false && st.pending?.size && Number.isFinite(turn) && st.pendingTurn === turn) {
+        if (st.pending.get(id) !== text) {
+          st.pending.set(id, text)
+          st.prompt = [...st.pending.values()].join('\n')
+          st.private ||= isPrivateMessage(text)
+          if (st.private) st.previous = ''
+          st.generation += 1; st.recall = null; st.resultKey = ''; st.recordedKey = ''
+        }
+      } else preparePrompt(st, text, id)
+      if (Number.isFinite(turn) && turn > 0) { st.turnNo = Math.floor(turn); st.pendingTurn = turn }
+    })
+  } catch (e) { warn('当前输入监听不可用：' + e.message) }
+
   ctx.on('session/event', (session, event) => {
     if (disposed || !event) return
     try {
       const sid = sessionIdOf(session), st = stateOf(sid)
       if (event.type === 'turn/start') {
         const n = Number(event.data?.turn ?? event.turn)
-        if (Number.isFinite(n) && n > 0) st.turnNo = Math.floor(n)
+        if (Number.isFinite(n) && n > 0) {
+          st.turnNo = Math.floor(n)
+          if (st.privacyTurn !== n) st.turnPrivate = false
+          st.privacyTurn = n
+        }
       } else if (event.type === 'assistant/message') {
         st.reply = extractText(event.data?.message?.content ?? event.data?.content).slice(0, 4000)
       } else if (event.type === 'turn/end') {
         extractTurn(st)
-        st.finished = true
+        st.finished = true; st.privacyTurn = 0; st.turnPrivate = false
       } else if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
         const text = extractText(event.data?.content)
         if (!text) return
-        extractTurn(st) // fallback for hosts which omit turn/end
-        if (st.prompt && !st.private && !isFollowUpPrompt(st.prompt) && st.prompt.length >= 6) st.previous = st.prompt
-        st.prompt = text; st.reply = ''; st.turns += 1; st.generation += 1
-        st.recall = null; st.resultKey = ''; st.recordedKey = ''; st.finished = false
-        st.private = isPrivateMessage(text)
+        const id = String(event.data?.id || ''), claimedPrivate = st.admitted === false && st.private
+        if (!id || !st.pending?.has(id)) preparePrompt(st, text)
+        else st.pending.delete(id)
+        st.private ||= claimedPrivate || isPrivateMessage(text)
+        if (st.privacyTurn > 0) st.turnPrivate ||= st.private
         if (st.private) st.previous = ''
-        st.saved = captureUserMemory(text, { env, cfg: getConfig(), session: sid })
-        if (st.saved.length) turnNote(st)
+        st.admitted = true; st.turns += 1
+        const saved = st.private ? [] : captureUserMemory(text, { env, cfg: getConfig(), session: sid })
+        st.saved.push(...saved)
+        if (saved.length) turnNote(st)
       }
     } catch (e) { warn('处理对话事件失败：' + e.message) }
   })
@@ -170,7 +221,8 @@ export function apply(ctx, liveConfig = {}) {
       if (cfg.extract === 'host' && !st.private && rulePass(st.prompt).ok) {
         stage('dsh-memo:extract-host', '本轮可能值得长期记住：' + JSON.stringify(st.prompt.slice(0, 300)) + '。只保存用户已确认、可独立理解的事实；已记过则不重复，纠正则更新。')
       }
-      if (cfg.extract === 'off' && cfg.archiveEvery > 0 && st.turns % cfg.archiveEvery === 0 && !st.private) {
+      const turnCount = st.turnNo || st.turns + (st.admitted === false ? 1 : 0)
+      if (cfg.extract === 'off' && cfg.archiveEvery > 0 && turnCount > 0 && turnCount % cfg.archiveEvery === 0 && !st.private) {
         stage('dsh-memo:nudge', '检查本轮是否有用户明确要求长期保存的事实；有则用记忆工具保存，没有就忽略。')
       }
       const key = generation + ':' + sourceVersion(env) + ':' + JSON.stringify({ ...cfg, extractApi: undefined })

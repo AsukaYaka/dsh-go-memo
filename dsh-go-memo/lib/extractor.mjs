@@ -186,7 +186,7 @@ function writeCandidates(list, env) {
   const tmp = `${file}.tmp.${process.pid}`
   try {
     fs.mkdirSync(memoRoot(env), { recursive: true })
-    fs.writeFileSync(tmp, list.map((c) => JSON.stringify(c)).join('\n') + '\n')
+    fs.writeFileSync(tmp, list.map((c) => JSON.stringify(c)).join('\n') + '\n', { mode: 0o600 })
     fs.renameSync(tmp, file)
     return true
   } catch {
@@ -244,7 +244,7 @@ export function setCandidateState(id, state, env = process.env) {
  * @returns {Promise<null | {stage:string, why:string, candidate?:object}>}
  *   null 表示这轮被筛掉了（或者提取关了）。
  */
-export async function maybeExtract({ prompt, reply, turn, session = '', env = process.env, cfg, logger } = {}) {
+export async function maybeExtract({ prompt, reply, turn, session = '', env = process.env, cfg, logger, isCurrent = () => true } = {}) {
   if (!cfg || cfg.enabled === false || !['host', 'api'].includes(cfg.extract) || isPrivateMessage(prompt) || hasSecret(prompt) || hasSecret(reply)) return null
   const log = (m) => {
     try {
@@ -271,6 +271,8 @@ export async function maybeExtract({ prompt, reply, turn, session = '', env = pr
     return null
   }
 
+  if (!isCurrent()) return null
+
   // 找几条相近的旧记忆，供模型判断 add 还是 update
   let nearby = []
   try {
@@ -281,13 +283,15 @@ export async function maybeExtract({ prompt, reply, turn, session = '', env = pr
   }
 
   nearby = [...new Map([...nearby, ...searchNotes(prompt, env, 5)].filter((h) => isLiveNote(h.note)).map((h) => [h.note.id, h])).values()].slice(0, 8)
+  if (!isCurrent()) return null
   const result = await extractByApi(prompt, reply, nearby.map((h) => h.note), cfg)
+  if (!isCurrent()) return null
   if (!result || result.action === 'none') {
     log(`提取：模型判断不值得记（${result?.reason || 'none'}）`)
     return null
   }
 
-  if (hasSecret(result.text) || isPrivateMessage(result.text)) return null
+  if ([result.text, ...(result.tags || []), ...(result.aliases || [])].some(hasSecret) || isPrivateMessage(result.text)) return null
   if (result.action === 'update' && !nearby.some((h) => h.note.id === result.targetId)) return null
 
   // 存成候选，不直接写库——写库是第二个决定，等用户或宿主确认
@@ -346,6 +350,9 @@ export function acceptCandidate(id, env = process.env, override = {}) {
           : c.aliases !== undefined
             ? cleanAliases(c.aliases)
             : undefined
+      if ([text, ...(tags || []), ...(aliases || [])].some(hasSecret) || isPrivateMessage(text)) {
+        return { ok: false, error: '内容包含凭据或用户要求不记录的内容' }
+      }
       let result
       if (c.action === 'update' && c.targetId) {
         const r = updateNote(c.targetId, { text, tags, aliases }, env)

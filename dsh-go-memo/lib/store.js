@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { rankLexical } from './retrieval.mjs'
+import { refreshFactMetadata } from './fact-fields.mjs'
 export { tokens } from './retrieval.mjs'
 import {
   withFileLock,
@@ -469,7 +470,7 @@ export function backupStatus(env = process.env) {
  *   · 取代（supersededBy）→ 留在库里但检索不返回，是事实演进了
  * 历史版本留着，是为了「她以前在哪个学校」这种问题还查得到。
  */
-export function updateNote(id, patch = {}, env) {
+export function updateNote(id, patch = {}, env, { replaceIds = [] } = {}) {
   const apply = () => {
     const all = readNotes(env)
     let old = all.find((n) => n.id === id)
@@ -486,6 +487,9 @@ export function updateNote(id, patch = {}, env) {
     const body = String(patch.text ?? old.text ?? '').trim().slice(0, MAX_NOTE_CHARS)
     if (!body) return null
     const now = Date.now()
+    const memory = patch.memory && typeof patch.memory === 'object'
+      ? patch.memory
+      : patch.text !== undefined ? refreshFactMetadata(body, old.memory) : old.memory
     // 写新版 + 给旧版打 supersededBy 放在同一次原子重写里：
     // 中途失败不会留下“两条都有效”的分叉；evidence/session 等出处字段原样保留。
     const created = {
@@ -497,15 +501,24 @@ export function updateNote(id, patch = {}, env) {
       aliases: (Array.isArray(patch.aliases) ? patch.aliases : old.aliases || []).map((a) => String(a).trim().slice(0, 60)).filter(Boolean).slice(0, 8),
       ...(patch.evidence !== undefined ? { evidence: String(patch.evidence || '').slice(0, 200) } : {}),
       ...(patch.session !== undefined ? { session: String(patch.session || '') } : {}),
-      ...(patch.memory && typeof patch.memory === 'object' ? { memory: patch.memory } : {}),
+      ...(memory ? { memory } : {}),
       ...(patch.kind === 'fact' || patch.kind === 'event' ? { kind: patch.kind } : {}),
       ...(Number(patch.eTs ?? old.eTs) > 0 ? { eTs: Number(patch.eTs ?? old.eTs) } : {}),
       deleted: false,
     }
     delete created.supersededBy
     delete created.supersededAt
+    if (!memory) delete created.memory
     old.supersededBy = created.id
     old.supersededAt = now
+    // One user assertion can reconcile several pre-metadata legacy values.
+    // Retire all selected siblings in the same commit as the replacement.
+    const siblings = new Set(replaceIds)
+    for (const note of all) {
+      if (note.id === old.id || !siblings.has(note.id) || !isLiveNote(note)) continue
+      note.supersededBy = created.id
+      note.supersededAt = now
+    }
     all.push(created)
     if (!writeAll(all, env)) return null
     refreshIndex(env)
