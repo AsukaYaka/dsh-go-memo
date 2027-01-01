@@ -209,7 +209,7 @@ export function notesLockStatus(env = process.env) {
  * 抢不到锁时的降级：追加本身是 O_APPEND 单次 write，不会互相覆盖（丢的只是判重的严格性），
  * 所以降级成无锁追加而不是报错 —— 抢锁失败不该变成「用户说的话没记住」。
  */
-export function addNote({ text, tags = [], aliases = [], session = '', evidence = '', kind = '', force = false, eTs = 0 }, env) {
+export function addNote({ text, tags = [], aliases = [], session = '', evidence = '', kind = '', force = false, eTs = 0, memory }, env) {
   const dir = memoRoot(env)
   ensure(dir)
   const body = String(text || '').trim().slice(0, MAX_NOTE_CHARS)
@@ -220,7 +220,7 @@ export function addNote({ text, tags = [], aliases = [], session = '', evidence 
     // force：跳过判重。蒸馏/批量导入时必须用它——旧条目还没删掉，
     // 判重会把新写入的挡回去（返回 duplicate:true），调用方若按「返回非空=成功」
     // 判断就会以为写进去了，接着旧条目被移入回收站，这条就彻底丢了。实测踩过。
-    const existing = force ? null : readNotes(env).find((n) => !n.deleted && normalize(n.text) === key)
+    const existing = force ? null : readNotes(env).find((n) => isLiveNote(n) && normalize(n.text) === key)
     if (existing) return { ...existing, duplicate: true }
 
     const now = Date.now()
@@ -234,6 +234,7 @@ export function addNote({ text, tags = [], aliases = [], session = '', evidence 
       text: body,
       ...(evidence ? { evidence: String(evidence).slice(0, 200) } : {}),
       kind: finalKind,
+      ...(memory && typeof memory === 'object' ? { memory } : {}),
       // eTs：事情实际发生的时间（毫秒）。和 ts（写入时间）分开存——
       // 蒸馏之后 ts 全是「今天」，时间线就废了；eTs 从正文日期抽出来才排得对。
       ...(Number(eTs) > 0 ? { eTs: Number(eTs) } : {}),
@@ -490,6 +491,7 @@ export function updateNote(id, patch = {}, env) {
       aliases: (Array.isArray(patch.aliases) ? patch.aliases : old.aliases || []).map((a) => String(a).trim().slice(0, 60)).filter(Boolean).slice(0, 8),
       ...(patch.evidence !== undefined ? { evidence: String(patch.evidence || '').slice(0, 200) } : {}),
       ...(patch.session !== undefined ? { session: String(patch.session || '') } : {}),
+      ...(patch.memory && typeof patch.memory === 'object' ? { memory: patch.memory } : {}),
       ...(patch.kind === 'fact' || patch.kind === 'event' ? { kind: patch.kind } : {}),
       ...(Number(patch.eTs ?? old.eTs) > 0 ? { eTs: Number(patch.eTs ?? old.eTs) } : {}),
       deleted: false,

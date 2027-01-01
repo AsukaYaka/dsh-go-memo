@@ -105,7 +105,18 @@ function home(m) {
         actions(button('记一条', 'open-write', 'add', true)),
       ],
     },
-    !cfg.enabled && callout('记忆本已暂停。可继续浏览，在设置中开启后恢复写入。', 'warn'),
+    card(
+      heading(!cfg.enabled ? '记忆已暂停' : cfg.extract === 'auto' ? '智能记忆已开启' : cfg.extract === 'host' ? '当前模型负责记忆' : cfg.extract === 'api' ? '提取后等待你确认' : '自动记忆未开启'),
+      caption(!cfg.enabled ? '开启后恢复跨对话记忆。' : cfg.extract === 'auto'
+        ? '直接聊天即可。明确的个人事实在本机即时保存，复杂事实由当前模型整理。'
+        : cfg.extract === 'off' ? '旧设置已保留。开启智能记忆后，无需另配 API Key。' : '可在管理中调整记忆方式。'),
+      caption(cfg.autoInject ? 'DSH 回答前自动补充背景；外部 Agent 通过记忆工具读取。' : '自动补充背景已关闭。'),
+      actions(
+        (!(cfg.enabled && cfg.autoInject && cfg.extract === 'auto')) && button('开启智能记忆', 'enable-memory', 'sparkle'),
+        button('关于你的记忆', 'open-profile', 'user'),
+        button('这次用到什么', 'open-inject', 'info'),
+      ),
+    ),
     form('search', '搜索记忆', field('homeQuery', '搜索', { placeholder: '关键词、人物或标签' })),
     snap.active.length
       ? stack(
@@ -113,8 +124,8 @@ function home(m) {
           list(snap.active.slice(0, 8).map((n) => noteRow(n))),
           actions(button('查看全部', 'browse-all', 'list'), button('常驻记忆', 'open-pinned', 'pin')),
         )
-      : empty('从一条记忆开始', '点「记一条」，也可以长按回复保存。'),
-    caption('记忆保存在本机。模型未安装时，关键词搜索仍可使用。'),
+      : empty('可以直接开始聊天', '试着说「我住在杭州」或「以后用中文回答」。也可以点「记一条」。'),
+    caption('同一主机上的对话共享记忆。记忆保存在本机，无需安装模型即可使用。'),
   ]
 }
 
@@ -414,11 +425,12 @@ function extraction(m) {
   const { cfg } = m
   return [
     heading('自动提取'),
-    caption('提取内容先进入「待确认」，审核后写入记忆。'),
+    caption('推荐智能记忆：明确的个人事实即时保存，复杂事实由当前对话模型整理；额外 API 提取的内容先进入待确认。'),
     form(
       'pick-extract',
       '保存提取方式',
       select('extractMode', '提取方式', [
+        ['auto', '智能记忆（推荐）'],
         ['off', '关闭'],
         ['host', '宿主模型'],
         ['api', '外部 API'],
@@ -447,6 +459,13 @@ function extraction(m) {
 function secondary(m) {
   const { state: s, snap } = m
   switch (s.sub) {
+    case 'profile':
+      return [
+        heading('关于你的记忆'),
+        caption('姓名、居住地和偏好会用于后续对话。点开可修改、移入回收站或设为常驻；删除后不再召回。'),
+        ...paged(snap.active.filter((n) => ['profile', 'preference'].includes(n.memory?.category)), s, '开始聊天后，这里会逐渐记住你明确说过的个人事实和偏好。'),
+        back(),
+      ]
     case 'write':
       return [
         heading('记一条'),
@@ -726,9 +745,8 @@ function secondary(m) {
         list([
           link('反馈与评论', '报告问题或提出建议', 'open-feedback', 'chat'),
           link('项目主页', '', 'support-star', 'code'),
-          link('支持作者', '自愿支持，不影响功能', 'support-afdian', 'heart'),
         ]),
-        actions(button('检查更新', 'check-update', 'refresh')),
+        actions(button('查看更新', 'check-update', 'refresh')),
         back(),
       ]
     case 'feedback':

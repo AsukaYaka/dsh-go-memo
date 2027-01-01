@@ -49,9 +49,9 @@ await ok('规则层：够长但没信号 → 不送', () => {
   assert.equal(r.why, '没有触发信号')
 })
 
-await ok('语义层：太像 / 太不像都丢，中间才留', () => {
+await ok('语义层：过滤重复，新主题不被当成闲聊丢弃', () => {
   assert.equal(ex.noveltyPass(0.05).ok, false) // 几乎重复
-  assert.equal(ex.noveltyPass(0.9).ok, false) // 毫不相关
+  assert.equal(ex.noveltyPass(0.9).ok, true) // 毫不相关
   assert.equal(ex.noveltyPass(0.3).ok, true)
   assert.equal(ex.noveltyPass(null).ok, true) // 没模型就放行，不能因此丢东西
 })

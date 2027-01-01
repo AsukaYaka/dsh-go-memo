@@ -9,7 +9,7 @@ export const DEFAULTS = {
   enabled: true,        // 总开关：关掉后既不注入也不记
   autoInject: true,     // 自动注入：回答前自动把命中的记忆递给我
   recallLimit: 4,       // 每轮最多注入几条
-  injectBudget: 520,    // 注入文本的字符上限
+  injectBudget: 1000,   // 核心偏好与按需检索合计的字符上限
   minScore: 1,
   minQueryChars: 6,     // 用户这句太短（「嗯」「好」）就不去检索
   expireDays: 0,        // >0 时，超过这么多天的记忆不再参与注入（0 = 永不过期）
@@ -18,11 +18,12 @@ export const DEFAULTS = {
   semanticMinScore: 0.5, // 语义召回的余弦门槛（0.3–0.95，独立于词面 minScore）
 
   // ── 自动提取（三层漏斗）───────────────────────────────
-  // off  = 不自动提取，只有宿主模型主动调 memo_remember 才写（默认，跟以前一样）
-  // host = 走宿主模型：靠注入提示让对话里的模型自己判断（零成本，依赖宿主配合）
+  // auto = 本地规则保存明确事实，复杂内容交给当前模型（默认）
+  // off  = 不自动提取，仍可明确要求模型使用记忆工具
+  // host = 走宿主模型：靠注入提示让对话里的模型自己判断（无额外 API 调用，依赖宿主配合）
   // api  = 独立调大模型：填了 key 就能用，不依赖宿主，但会花 token
-  extract: 'off',
-  extractEvery: 3,        // 至少隔几轮才提取一次（省 token）
+  extract: 'auto',       // 默认：本地明确事实即时保存 + 当前模型补充复杂事实
+  extractEvery: 1,        // 额外 API 模式的采样间隔；明确要求记住不受此限制
   extractMinChars: 20,    // 用户这句太短就不值得提取
   extractApi: {
     baseURL: 'https://api.deepseek.com/v1',
@@ -39,7 +40,7 @@ export const DEFAULTS = {
 // 枚举型配置：只接受白名单里的值，其他一律回落默认
 const ENUMS = {
   semantic: ['auto', 'off'],
-  extract: ['off', 'host', 'api'],
+  extract: ['auto', 'off', 'host', 'api'],
 }
 
 const BOUNDS = {

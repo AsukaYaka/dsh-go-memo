@@ -54,7 +54,7 @@ ok('面板注册成功，save-message 也接上了', () => {
 ok('首次打开直接显示原生导航与记忆，不再拦截赞助', () => {
   const copy = JSON.stringify(def.view())
   assert.ok(copy.includes('segmented'))
-  assert.ok(copy.includes('从一条记忆开始'))
+  assert.ok(copy.includes('可以直接开始聊天'))
   assert.ok(!copy.includes('谢谢你用记忆本'))
 })
 
@@ -221,17 +221,9 @@ ok('反馈页可打开并保存到本机', () => {
   assert.ok(fs.readFileSync(path.join(tmp, 'memo', 'feedback.jsonl'), 'utf8').includes('这是一条测试反馈'))
 })
 
-await (async () => {
-  const pending = def.actions['check-update']()
-  assert.ok(pending?.pending && typeof pending.result === 'function', '检查更新应返回 pending/result')
-  const realFetch = globalThis.fetch
-  globalThis.fetch = async () => ({ ok: true, json: async () => ({ version: '99.0.0' }) })
-  const r = await pending.result(undefined)
-  globalThis.fetch = realFetch
-  assert.ok(r.toast.includes('有新版 99.0.0'))
-  pass += 1
-  console.log('  ✓ 检查更新：有新版时给出提示')
-})()
+ok('查看更新打开当前 fork 的构建页面', () => {
+  assert.equal(def.actions['check-update']().link, 'https://github.com/AsukaYaka/dsh-go-memo/actions')
+})
 
 ok('语义搜索页、标签治理、矛盾页和备份页都能打开', () => {
   def.actions['open-semantic']({})

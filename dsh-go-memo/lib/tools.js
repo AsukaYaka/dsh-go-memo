@@ -8,8 +8,21 @@ import { semanticStatus, findSimilarPairs, recallSemantic } from './semantic.mjs
 import { loadCards, rebuildCards, eventDate } from './cards.mjs'
 import { findContradictions } from './contradictions.mjs'
 import { readCandidates, setCandidateState, acceptCandidate } from './extractor.mjs'
+import { rememberFact, MEMORY_POLICY, hasSecret, isPrivateMessage } from './memory.mjs'
+import { buildMemoryContext } from './recall.mjs'
 
 const textOut = (body) => [{ type: 'text', text: String(body ?? '') }]
+
+function latestNote(id, notes) {
+  const byId = new Map(notes.map((n) => [n.id, n])), seen = new Set()
+  let note = byId.get(id)
+  while (note?.supersededBy) {
+    if (seen.has(note.id)) return null
+    seen.add(note.id)
+    note = byId.get(note.supersededBy)
+  }
+  return note || null
+}
 
 /** 一条记忆压成一行：日期 + 标签 + 正文（截断），工具输出里用。 */
 function oneLine(note) {
@@ -93,8 +106,8 @@ export function registerTools(tools, deps) {
       '写之前先问自己「以后什么情况下会需要翻出这条」——答案说不出来就别写。\n\n' +
       '质量三原则（直接决定以后能不能被搜到）：\n' +
       '1. 一条一个事实。两件事就写两条，别挤在一句里。\n' +
-      '2. 别摘录原话。把「她说"你对我真好"」改写成「她习惯用具体的行动表达关心」。' +
-      '前者搜不出来，后者能。\n' +
+      '2. 忠实保存已确认事实。不要推断性格、心理或关系。' +
+      '助手的建议不是用户已确认的决定。\n' +
       '3. 主体写清楚。写「她」还是「用户」还是「某个插件」，看的人（未来的你）得能立刻对上号。别用「上面那个」「刚才说的」。',
     parameters: {
       type: 'object',
@@ -104,6 +117,7 @@ export function registerTools(tools, deps) {
           type: 'string',
           description: '要记住的一句话。标准：把它单独拎出来、脱离这次对话也能看懂，并且能回答「以后什么情况下会需要它」',
         },
+        restoreForgotten: { type: 'boolean', description: '仅在用户明确要求重新记住已遗忘的内容时设为 true；普通自动记忆不要设置' },
         tags: { type: 'array', items: { type: 'string' }, description: '可选标签，如 插件 / 酒馆 / 偏好' },
         aliases: {
           type: 'array',
@@ -128,19 +142,20 @@ export function registerTools(tools, deps) {
       required: ['text'],
     },
     output: REMEMBER_OUT,
-    async execute(args) {
-      const note = addNote(
+    async execute(args, runtime) {
+      const note = rememberFact(
         {
           text: args?.text,
           tags: args?.tags || [],
           aliases: args?.aliases || [],
-          session: deps.session(),
+          session: deps.session(runtime),
           evidence: String(args?.evidence || '').trim().slice(0, 200),
           kind: args?.kind === 'fact' || args?.kind === 'event' ? args.kind : '',
         },
         env,
+        { passive: args?.restoreForgotten !== true },
       )
-      if (!note) return { ok: false, summary: '这条内容是空的，没有写入。' }
+      if (!note) return { ok: false, summary: '没有写入。请提供明确事实，不要包含密钥、验证码或用户要求不记录的内容。' }
       if (note.duplicate) {
         return {
           id: note.id,
@@ -154,8 +169,26 @@ export function registerTools(tools, deps) {
         id: note.id,
         ok: true,
         text: note.text,
-        summary: `已记住（${note.id}）：${oneLine(note)}\n目录已更新：${memoFile('INDEX.md', env)}`,
+        replaced: note.replaced,
+        summary: (note.replaced ? '已更新旧记忆' : '已记住') + '（' + note.id + '）：' + oneLine(note),
       }
+    },
+  })
+
+  reg({
+    name: 'memo_context',
+    description: '每轮回答前调用：按当前问题补充跨对话记忆，包括稳定偏好和相关事实。新会话也应先调用。结果带出处，没命中时不猜测。复杂背景可继续 memo_search / memo_get。',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { query: { type: 'string', description: '用户当前问题，保留人物、项目和具体关键词' } },
+      required: ['query'],
+    },
+    output: OUT,
+    async execute(args) {
+      const cfg = deps.config?.() || {}
+      const result = await buildMemoryContext({ prompt: String(args?.query || '').slice(0, 2000), env, cfg })
+      recordHits(result.entries.map((e) => e.id), env)
+      return { hits: result.entries.length, via: result.via, summary: (result.text || '没有找到相关的跨对话记忆，不要据此猜测。') + (cfg.extract === 'auto' || cfg.extract === 'host' ? '\n' + MEMORY_POLICY : '\n自动记忆已关闭，仅在用户明确要求时保存。') }
     },
   })
 
@@ -252,7 +285,8 @@ export function registerTools(tools, deps) {
     },
     output: OUT,
     async execute(args) {
-      const hit = setDeleted(args?.id, !args?.restore, env)
+      const current = latestNote(args?.id, readNotes(env))
+      const hit = current && setDeleted(current.id, !args?.restore, env)
       if (!hit) return { ok: false, summary: `没有 id 为 ${args?.id} 的记忆。` }
       return { ok: true, summary: `${args?.restore ? '已恢复' : '已作废'}：${hit.text.slice(0, 80)}` }
     },
@@ -299,7 +333,8 @@ export function registerTools(tools, deps) {
     },
     output: OUT,
     async execute(args) {
-      const note = readNotes(env).find((n) => n.id === args?.id)
+      const current = latestNote(args?.id, readNotes(env))
+      const note = current && !current.deleted ? current : null
       if (!note) return { summary: `没有 id 为 ${args?.id} 的记忆。` }
       const rel = neighbors(note.id, env)
       const relText = rel.length
@@ -383,6 +418,7 @@ export function registerTools(tools, deps) {
     },
     output: OUT,
     async execute(args) {
+      if (args?.text && (hasSecret(args.text) || isPrivateMessage(args.text))) return { ok: false, summary: '未保存：内容包含凭据或用户要求不记录的内容。' }
       const id = String(args?.id || '')
       if (!id) return { summary: 'id 不能空' }
       if (args?.dryRun === true) {

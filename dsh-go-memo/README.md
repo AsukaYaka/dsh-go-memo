@@ -1,101 +1,71 @@
-# 记忆本 · DSH Go 原生版
+# 记忆本 · 跨对话记忆
 
-本地长期记忆插件。使用 DSH Go 原生控件，提供记忆浏览、搜索、回顾和管理。
+让 DSH Go 在新对话里记得你的偏好和背景。**0.14.0-preview.1**，在原生界面改写版上重构记忆流程。此 fork 通过 GitHub Actions 提供安装包，未发布 npm。
 
-当前改写版：**0.13.0-native.1**。代码来自 Theicecold/dsh-go-memo，此版本在
-AsukaYaka/dsh-go-memo 的 codex/native-memo-rewrite 分支维护，未发布到 npm。
+## 开始使用
 
-## 界面
+1. 下载本仓库 Actions 的 **dsh-go-memo-native** 产物，解压后将里面的 .tgz 放到手机的 Download/DSH-Go/。
+2. 在 DSH Go 终端执行：
 
-- **记忆**：最近记录、快捷搜索、记一条。首次打开直接进入内容。
-- **搜索**：关键词搜索，展开后按标签、来源、时间筛选；语义搜索结果可点开全文。
-- **回顾**：按事件月份翻阅、随机重温、年度回顾。
-- **管理**：待确认、标签、常驻记忆、重复与矛盾、回收站、备份、模型和设置。
+   ~~~sh
+   dsh plugin --profile web add /storage/emulated/0/Download/DSH-Go/dsh-go-memo-0.14.0-preview.1.tgz
+   ~~~
 
-顶部使用原生分段导航，颜色跟随 App 主题。详情中的修改会保留旧版本；
-删除与覆盖导入需要确认。各会话独立保留页面、筛选和返回位置。
-输入区「记忆本」快捷入口和长按回复保存支持 DSH 与外部 Agent 会话；
-自动检索注入仍由 DSH 引擎的插件钩子负责。
+3. 在 App「引擎」页重启引擎。打开输入框上方「记忆本」；升级用户如果看到自动记忆未开启，点 **开启智能记忆**。
+4. 直接说「我住在杭州」「以后用中文回答」。新建对话后再问，就能使用已保存的背景。
 
-## 安装改写版
+**不需要另配 API Key，不需要先下载模型。** 旧记忆、标签和配置保留；旧版主动关闭的功能不会被升级偷偷重开。
 
-需要 DSH Go **2.3.3+**、支持本插件的 DSH 引擎、Node **22.13+**。
-从 fork 的 GitHub Actions 下载 dsh-go-memo-native 产物，解压外层 ZIP 后，
-安装里面的 .tgz 文件：
+要求 Node **22.13+**、DSH Go **2.3.3+** 及兼容的本机桥接。外部 Agent 的共享 MCP 需要桥接提供 ctx.dshGo.mcpServer；老桥接仍可浏览、手动保存，不能自动获得外部记忆工具。
 
-~~~sh
-dsh plugin --profile web add /storage/emulated/0/Download/DSH-Go/dsh-go-memo-0.13.0-native.1.tgz
-~~~
+## 记什么，怎么用
 
-安装后在 App 的「引擎」页重启引擎。升级不会重置现有记忆与配置。
-也可以从源码安装：
+- **当轮记住**：明确的姓名、居住地、偏好、长期规则和「记住」请求通过本地规则即时保存，聊完直接退出也不会等到下一条消息才记。
+- **复杂内容交给当前模型**：当前轮提供记忆策略，模型用工具整理已确认的决定、项目背景或纠正。不会从一句话推断性格、心理或关系。模型是否正确调用工具仍影响这部分记忆。
+- **事实变化会更新**：姓名、居住地、回复语言等同一属性变更时保留旧版本，召回只使用有效版本；其它复杂矛盾由模型用更新工具处理。
+- **按需补充背景**：稳定偏好与常驻条目使用小块上下文，相关事实合并关键词与可用的本地语义结果。没有模型也能检索，不再先用工程／生活分类挡掉另一半记忆。
+- **每个工具步骤都可用**：同轮复用召回结果，重新组装上下文时保留记忆；新轮次、数据变化和设置变化会重新检查。
+- **可看、可改、可忘**：首页查看「关于你的记忆」「这次用到什么」。详情可修改或移入回收站；回收站和旧版本不参与自动召回。软删除会保留本机历史和备份，并不等于擦除全部备份。
 
-~~~sh
-git clone --branch codex/native-memo-rewrite https://github.com/AsukaYaka/dsh-go-memo.git
-cd dsh-go-memo
-dsh plugin --profile web add "$(pwd)/dsh-go-memo"
-~~~
+本地规则只覆盖明确且保守的表达。引用、假设、提问、一次性任务和含密码／密钥的语句不会被当成自动事实；说「别记这个」时会跳过本轮记录。自动识别不是任意语言和任意表达的完整事实理解器。
 
-## 本地语义检索与 arm64 修复
+## DSH、Codex 和 Claude
 
-打开 **管理 → 本地语义模型 → 安装并验证**。安装在后台继续，页面自动更新阶段、
-进度和错误信息；失败后可直接重试。
+| 使用方式 | 如何获得记忆 |
+| --- | --- |
+| DSH 引擎 | 每轮自动检索并补充上下文；明确事实本地保存，复杂事实由当前模型调用记忆工具整理 |
+| Codex、Claude 等外部 Agent | 插件通过 DSH Go 共享 MCP 自动提供记忆工具和使用说明；Agent 每轮用 memo_context 读取背景，用保存／更新／遗忘工具管理记忆 |
+| 外部 Agent 不使用工具，或桥接不支持 MCP | 可以打开面板、手动保存；无法保证自动读写记忆 |
 
-旧版本直接使用设备默认的 PyPI 镜像，在部分 arm64 环境返回
-“No matching distribution found for onnxruntime”，因而连模型下载都没有开始。
-新安装器：
+外部 Agent 的入口名为 memo。安装或升级后应新建外部会话，让客户端重新发现 MCP 工具。插件不会修改外部 Agent 的全局配置、改写用户发送的消息，或假装能控制它的系统提示。
 
-1. 检查当前 Python 和 64 位架构，复用可正常导入的运行时。
-2. 使用明确的官方 PyPI 索引，失败再切换镜像；只安装匹配本机 ABI 的预编译包，不在手机编译。
-3. 依赖装到插件数据目录的 runtime/python，安装和日常推理使用同一 Python 路径。
-4. 流式下载固定版本的模型，逐文件校验大小和 SHA-256，通过后原子替换；完整文件可复用。
-5. 实际执行一次 512 维向量推理，通过后才显示已就绪。
+同一主机的同一 DSH_HOME 共享记忆；不同主机不会自动同步。
 
-模型本身不分 arm64/x64；需要匹配架构的是 onnxruntime 等 Python 依赖。
-默认模型为 bge-small-zh-v1.5 int8，模型和分词配置合计约 24.5 MB，运行时另占空间。
-首次安装联网，检索在本机执行；不安装也可以使用关键词检索。
+## 原生界面
 
-命令行安装（仓库根目录）：
+- **记忆**：智能记忆状态、一键启用、关于你的记忆、最近记录、搜索和手动记录。
+- **搜索**：关键词、标签、来源、时间；可选按意思找。
+- **回顾**：按事件月份、随机重温和年度回顾。
+- **管理**：候选、标签、常驻记忆、矛盾、回收站、备份、模型和设置。
 
-~~~sh
-node scripts/install-model.mjs
-~~~
+界面跟随 App 主题；会话各自保留浏览状态。此 fork 移除了赞助入口，保留原作者的 MIT 许可和署名。
 
-npm 包安装后，在 profile 目录执行：
+## 可选的增强
 
-~~~sh
-node node_modules/dsh-go-memo/scripts/install-model.mjs
-~~~
+**本地语义模型**：管理 → 本地语义模型 → 安装并验证。约 24.5 MB 的模型文件，Python 运行时另外占空间；首次安装联网，之后本地推理。安装器只用匹配架构的预编译运行时，并执行真实推理验证；失败可重试。ARM64 与分词器批处理接口的兼容在 Actions 中验证。
 
-只下载模型、不安装 Python 依赖：node scripts/fetch-model.mjs；强制重下加 --force。
-自定义环境变量：DSH_MEMO_PYTHON、DSH_MEMO_MODEL_DIR、DSH_MEMO_EXPORT_DIR。
-安装记录位于 $DSH_HOME/memo/model-install.json 和 model-install.log。
+**额外 API 提取**：管理 → 自动提取与 API。手动选择 API 模式并填写服务后才会发送相关对话，产生调用费用；结果先进入待确认。默认智能记忆不会调用这个额外服务。API 在回合结束时处理最后一轮，旧宿主缺少结束事件时才退回下一轮处理。
 
-## 数据与备份
+## 数据与验证
 
-$DSH_HOME/memo/notes.jsonl 是记忆真源；config.json 保存设置。
-旧版本、关系、候选、向量缓存和安全快照继续使用原有格式，升级不迁移、不覆盖数据。
-索引可重建；先导出完整 JSON 备份，再换设备或重装环境。
-导出默认放在 Android 的 Download/DSH-Go/，其他环境为 ~/Downloads/DSH-Go/。
-
-管理页提供完整 JSON 备份、Markdown 文本导出和完整备份导入。
-自动提取默认关闭；外部 API 模式需单独启用并配置服务，会发送相关对话并产生调用费用。
-密钥保存后不回显，也不进入导出备份。
-
-保留原有 15 个工具：记忆写入/搜索/修改、主题目录、图谱关系、批量治理、
-合并、矛盾检查、体检、候选审核和备份导出。工具实现与注入逻辑沿用原有存储层。
-
-## 验证
+数据真源是 $DSH_HOME/memo/notes.jsonl，设置在 config.json。新版添加可选的记忆属性元数据，不重写或迁移旧库；旧数据可直接读取。完整 JSON 备份支持导出／导入，导出不含 API Key。Android 默认导出到 Download/DSH-Go/。
 
 ~~~sh
 npm test
 DSH_GO_PLUGIN_KIT="$DSH_HOME/skills/dsh-go-plugin/kit" node test/native.mjs
+node "$DSH_HOME/skills/dsh-go-plugin/kit/bin/check.mjs" dsh-go-memo --load --app 2.3.3
 ~~~
 
-完整测试包含原有检索、数据完整性和工具测试，以及原生页面预算、绑定、动作、
-会话隔离、分页返回、下载失败切源、截断与损坏、取消、超时及 arm64 安装策略回归。
-设置 DSH_GO_PLUGIN_KIT 后，原生页面还会通过 App 随附解析器检查。
-Actions 在 x64 和 arm64 上测试，另在全新 arm64 环境安装运行时、下载模型、执行真实推理，
-全部通过后才打包 .tgz。手机本地不构建安装包。
+不在手机本地构建安装包。Actions 在 x64 和 ARM64 上跑完整测试，另在全新 ARM64 环境安装运行时、下载模型并实际推理，全部通过才打包。
 
-MIT，原作者与许可见 LICENSE。历史变更见 CHANGELOG.md。
+设计取舍、参考项目和能力边界见 [重构设计](https://github.com/AsukaYaka/dsh-go-memo/blob/codex/native-memo-rewrite/docs/MEMORY-REFACTOR.md)。历史见 [CHANGELOG](https://github.com/AsukaYaka/dsh-go-memo/blob/codex/native-memo-rewrite/CHANGELOG.md)。

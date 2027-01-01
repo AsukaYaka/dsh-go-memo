@@ -264,6 +264,10 @@ function controller(s, scope, notify) {
   const note = () => snapshot().byId.get(s.openId)
   const returnTo = (sub) => (s.history.at(-1)?.sub === sub ? actions['page-back']() : go({ sub }, false))
   const actions = {
+    'enable-memory': () => {
+      saveConfigFile({ enabled: true, autoInject: true, extract: 'auto' })
+      return refresh(toast('智能记忆已开启，直接聊天即可'))
+    },
     navigate: (_, e) => {
       const tab = String(valueOf(e, 'navTab'))
       return root(['see', 'find', 'again', 'tidy'].includes(tab) ? tab : 'see')
@@ -658,28 +662,8 @@ function controller(s, scope, notify) {
       )
       return toast('已导出 ' + notes.length + ' 条到 Download/DSH-Go')
     },
-    'check-update': () => ({
-      pending: { label: '检查插件更新', timeoutMs: 15_000 },
-      result: async (signal) => {
-        const timeout = AbortSignal.timeout(8000)
-        const res = await fetch('https://registry.npmjs.org/dsh-go-memo/latest', {
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        })
-        if (!res.ok) throw new Error('暂时无法连接 npm')
-        const latest = String((await res.json()).version || '')
-        if (!/^\d+\.\d+\.\d+$/.test(latest)) return toast('版本信息无效')
-        const parts = latest.split('.').map(Number),
-          current = version.split('-')[0].split('.').map(Number),
-          first = parts.findIndex((v, i) => v !== current[i])
-        return toast(
-          (first >= 0 && parts[first] > current[first]) || (first === -1 && version.includes('-'))
-            ? '有新版 ' + latest + '，请在插件管理更新'
-            : '已是最新版本 ' + version,
-        )
-      },
-    }),
+    'check-update': () => ({ link: PROJECT + '/actions' }),
     'support-star': () => ({ link: PROJECT }),
-    'support-afdian': () => ({ link: 'https://afdian.com/a/zyllovelys' }),
     'support-continue': () => root('see'),
     'feedback-list': () => ({ link: PROJECT + '/issues' }),
     'feedback-submit': (_, e) => {
@@ -708,6 +692,7 @@ function controller(s, scope, notify) {
     },
   }
   const routes = {
+    profile: 'profile',
     write: 'write',
     cats: 'cats',
     tags: 'tags',

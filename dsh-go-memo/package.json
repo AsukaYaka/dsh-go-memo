@@ -1,6 +1,6 @@
 {
   "name": "dsh-go-memo",
-  "version": "0.13.0-native.1",
+  "version": "0.14.0-preview.1",
   "type": "module",
   "description": "记忆本：长期记忆（工具 + 每轮注入 + 主题/图谱索引 + App 原生面板，一个包全包）",
   "main": "lib/index.js",
@@ -84,7 +84,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.2.0"
+    "dsh": "^0.2.0 || >=0.3.0-alpha.1 <0.4.0-0"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/"

@@ -1,10 +1,10 @@
 {
   "name": "dsh-go-memo-workspace",
   "private": true,
-  "version": "0.13.0-native.1",
+  "version": "0.14.0-preview.1",
   "description": "记忆本：dsh-go-memo（内核 + App 原生面板，一个包全包）",
   "scripts": {
-    "test": "node test/smoke.mjs && node test/graph.mjs && node test/integrity.mjs && node test/panel.mjs && node test/native.mjs && node test/model-install.mjs && node test/extractor.mjs && node test/apply.mjs && node test/embed.mjs && node dsh-go-memo/test/cards.mjs && node dsh-go-memo/test/contradictions.mjs",
+    "test": "node test/smoke.mjs && node test/graph.mjs && node test/integrity.mjs && node test/panel.mjs && node test/native.mjs && node test/model-install.mjs && node test/extractor.mjs && node test/apply.mjs && node test/embed.mjs && node dsh-go-memo/test/cards.mjs && node dsh-go-memo/test/contradictions.mjs && node --test test/memory.mjs test/mcp.mjs",
     "test:smoke": "node test/smoke.mjs",
     "test:graph": "node test/graph.mjs",
     "mine": "node scripts/mine-sessions.mjs",
@@ -20,9 +20,10 @@
     "test:panel": "node test/panel.mjs && node test/native.mjs",
     "test:model-install": "node test/model-install.mjs",
     "test:extractor": "node test/extractor.mjs",
-    "test:apply": "node test/apply.mjs"
+    "test:apply": "node test/apply.mjs",
+    "test:memory": "node --test test/memory.mjs test/mcp.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.0"
+    "dsh": "^0.2.0 || >=0.3.0-alpha.1 <0.4.0-0"
   }
 }

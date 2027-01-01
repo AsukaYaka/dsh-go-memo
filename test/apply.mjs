@@ -87,9 +87,9 @@ await ok('两个会话各说一句，注入不串台', async () => {
   assert.ok(bText.includes('生日'), `B 没拿到生活条目：${bText.slice(0, 80)}`)
 })
 
-await ok('一轮只注入一次（宿主每步都会重新组装）', async () => {
+await ok('每步重新组装仍保留记忆，复用召回结果', async () => {
   const again = await assemble('sa')
-  assert.equal(again.filter((c) => c.name === 'dsh-memo').length, 0, '同一轮注入了两次')
+  assert.equal(again.filter((c) => c.name === 'dsh-memo').length, 1, '工具后续步骤丢失记忆')
 })
 
 await ok('短消息不检索，也不报错', async () => {
@@ -128,7 +128,7 @@ await ok('没有命中时也会写空记录，不让面板显示上一轮旧结�
   assert.equal(snap.query, '量子色动力学不存在的术语组合')
 })
 
-await ok('host 提取：能接住助手回复事件，下一轮提示不会丢', async () => {
+await ok('host 提取：在当前轮给出保存提示，无需等下一条消息', async () => {
   const h2 = {}
   const ctx2 = {
     on: (name, fn) => {
@@ -143,13 +143,12 @@ await ok('host 提取：能接住助手回复事件，下一轮提示不会丢',
     h2['session/event']({ id: 's-host' }, { type: 'user/message', data: { source: { kind: 'user' }, content: text } })
   user('以后都先备份配置再改代码')
   h2['session/event']({ id: 's-host' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '好的，我记住了。' }] } } })
-  user('先这样')
   // maybeExtract 是 fire-and-forget（不阻断对话），等它落完信号
   await new Promise((r) => setTimeout(r, 200))
   const assembly = { contexts: [] }
   await new Promise((resolve) => h2['system-prompt/assemble'](assembly, { agent: { session: { id: 's-host' } } }, resolve))
   const hint = assembly.contexts.find((c) => c.name === 'dsh-memo:extract-host')
-  assert.ok(hint, 'host 提取提示没有出现')
+  assert.ok(hint, '当前轮 host 提取提示没有出现')
   assert.match(hint.text, /先备份配置/)
 })
 

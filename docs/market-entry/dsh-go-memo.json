@@ -1,13 +1,13 @@
 {
   "name": "dsh-go-memo",
-  "version": "0.13.0-native.1",
+  "version": "0.14.0-preview.1",
   "title": {
     "zh": "记忆本",
     "en": "Memory Book"
   },
   "summary": {
-    "zh": "本地长期记忆：手写记忆本 + 分池检索 + 取代机制 + 事件卡 + 本机语义召回，数据是纯文本，默认不联网、不需要 API Key。",
-    "en": "Local-first long-term memory for dsh-go: a curated memory book with fact/event pooling, supersede history, event cards and on-device semantic recall. Plain text files, no network, no API key."
+    "zh": "跨对话智能记忆：自动记录明确事实、更新纠正、补充背景，支持 DSH 和外部 Agent 记忆工具，无需另配 API Key。",
+    "en": "Cross-conversation memory with local fact capture, versioned updates, hybrid recall and shared MCP tools for external agents. No extra API key required."
   },
   "category": "memory",
   "tags": [
@@ -20,5 +20,5 @@
     "离线记忆"
   ],
   "screenshots": [],
-  "homepage": "https://github.com/Theicecold/dsh-go-memo"
+  "homepage": "https://github.com/AsukaYaka/dsh-go-memo"
 }

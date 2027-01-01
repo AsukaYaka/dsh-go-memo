@@ -86,7 +86,7 @@ class Embedder:
 
     @property
     def ok(self):
-        return self.session is not None and self.tok is not None
+        return not self.error and self.session is not None and self.tok is not None
 
     def embed(self, texts, kind):
         np = self.np
@@ -94,11 +94,18 @@ class Embedder:
             texts = [QUERY_PREFIX + t for t in texts]
         out = []
         for i in range(0, len(texts), BATCH):
-            enc = self.tok.encode_batch(texts[i:i + BATCH])
+            batch = texts[i:i + BATCH]
+            # Some tokenizer distributions expose only encode(). Pad ourselves
+            # in that case so inputs remain rectangular for every batch size.
+            encode_batch = getattr(self.tok, 'encode_batch', None)
+            enc = encode_batch(batch) if callable(encode_batch) else [self.tok.encode(t) for t in batch]
+            width = max(len(e.ids) for e in enc)
+            def padded(values):
+                return list(values) + [0] * (width - len(values))
             feeds = {
-                'input_ids': np.array([e.ids for e in enc], dtype=np.int64),
-                'attention_mask': np.array([e.attention_mask for e in enc], dtype=np.int64),
-                'token_type_ids': np.array([e.type_ids for e in enc], dtype=np.int64),
+                'input_ids': np.array([padded(e.ids) for e in enc], dtype=np.int64),
+                'attention_mask': np.array([padded(e.attention_mask) for e in enc], dtype=np.int64),
+                'token_type_ids': np.array([padded(e.type_ids) for e in enc], dtype=np.int64),
             }
             hid = self.session.run(['last_hidden_state'], feeds)[0]
             vec = hid[:, 0, :]  # CLS pooling

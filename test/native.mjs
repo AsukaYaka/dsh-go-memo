@@ -106,6 +106,7 @@ try {
     check(id)
   }
   for (const id of [
+    'profile',
     'write',
     'cats',
     'tags',
