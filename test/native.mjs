@@ -14,6 +14,8 @@ if (process.env.DSH_GO_PLUGIN_KIT)
   parser = (await import(pathToFileURL(path.join(process.env.DSH_GO_PLUGIN_KIT, 'lib/view-check.js'))))
     .checkView
 const { installPanel } = await import('../dsh-go-memo/lib/panel.js')
+const { saveConfigFile } = await import('../dsh-go-memo/lib/config.js')
+const { writeLastInject } = await import('../dsh-go-memo/lib/store.js')
 const { pushCandidate } = await import('../dsh-go-memo/lib/extractor.mjs')
 const { exportBackup } = await import('../dsh-go-memo/scripts/backup-export.mjs')
 const memo = path.join(tmp, 'memo')
@@ -27,6 +29,7 @@ const notes = Array.from({ length: 80 }, (_, i) => ({
   kind: i % 2 ? 'event' : 'fact',
   deleted: i > 74,
   pinned: i < 2,
+  ...(i < 3 ? { memory: { category: i % 2 ? 'profile' : 'preference' } } : {}),
 }))
 notes.push(
   { id: 'm_conflict_a', text: '我的房租 2000 元', tags: [], ts: Date.now(), deleted: false },
@@ -99,6 +102,7 @@ function check(label) {
     )
   }
   checked += 1
+  return view
 }
 try {
   for (const id of ['see', 'find', 'again', 'tidy']) {
@@ -106,6 +110,8 @@ try {
     check(id)
   }
   for (const id of [
+    'guide',
+    'organize',
     'profile',
     'write',
     'cats',
@@ -153,6 +159,41 @@ try {
   invoke('open-find')
   invoke('bulk-tag-prepare', { tag: '新标签' })
   check('bulk confirmation')
+  for (const enabled of [true, false]) {
+    for (const autoInject of [true, false]) {
+      for (const extract of ['auto', 'off', 'host', 'api']) {
+        saveConfigFile({ enabled, autoInject, extract })
+        invoke('open-see')
+        const copy = JSON.stringify(check('home ' + [enabled, autoInject, extract].join('/')))
+        assert.ok(copy.includes(!enabled ? '记忆已暂停' : !autoInject ? '自动补充背景已关闭' :
+          extract === 'off' ? '只使用已保存的记忆' : extract === 'api' ? '新记忆由你确认' :
+          extract === 'host' ? '当前模型帮助记忆' : '记忆正在工作'))
+        if (extract === 'api') assert.ok(!copy.includes('enable-memory'), 'do not replace the chosen API')
+      }
+    }
+  }
+  saveConfigFile({ enabled: true, autoInject: true, extract: 'api' })
+  invoke('open-extract-set')
+  check('API connection form')
+  saveConfigFile({ extract: 'auto' })
+  invoke('open-note', { id: notes[1].id })
+  invoke('forget')
+  check('forget confirmation')
+  invoke('cancel-confirm')
+  for (const injected of [[], [
+    { id: notes[0].id, pinned: true },
+    { id: notes[79].id },
+    { id: 'removed-note' },
+  ]]) {
+    writeLastInject({ ts: Date.now(), sessionId: scope.sessionId, query: '测试这次提供的背景', injected })
+    invoke('open-inject')
+    check('current session activity ' + injected.length)
+  }
+  invoke('open-again')
+  let selected
+  const unsubscribe = def.data(scope, (data) => { selected = data.navTab })
+  unsubscribe()
+  assert.equal(selected, 'tidy', 'review is nested under settings')
   console.log(
     '  ✓ ' +
       checked +

@@ -1,18 +1,18 @@
 # 记忆本 0.14.0-preview.2
 
-本安装包由 AsukaYaka/dsh-go-memo 的 GitHub Actions 生成，未发布 npm。包名仍是 dsh-go-memo，升级会替换同名插件。保留原有 notes.jsonl 和配置，不进行破坏性迁移。
+本安装包由 AsukaYaka/dsh-go-memo 的 GitHub Actions 生成，未发布 npm。界面重构分支未另发版本号；请以同一构建产物中的 build-info.json 核对具体提交。包名仍是 dsh-go-memo，升级会替换同名插件。保留原有 notes.jsonl 和配置，不进行破坏性迁移。
 
 ## 安装
 
 1. 将 dsh-go-memo-0.14.0-preview.2.tgz 放到手机 Download/DSH-Go/。
-2. 如有旧记忆，先在旧版「记忆本 → 管理 → 备份」导出一份 JSON。
+2. 如有旧记忆，先在旧版「记忆本 → 管理 → 备份」（新版为「设置 → 备份与导出」）导出一份 JSON。
 3. 在 DSH Go 终端运行：
 
    ~~~sh
    dsh plugin --profile web add /storage/emulated/0/Download/DSH-Go/dsh-go-memo-0.14.0-preview.2.tgz
    ~~~
 
-4. 在「引擎」页重启引擎。打开输入框上方「记忆本」，确认智能记忆状态。升级保留旧设置；原来关闭的功能需要在面板中主动开启。
+4. 在「引擎」页重启引擎。打开输入框上方「记忆本」，即可看到「记忆、全部、设置」三个入口和真实运行状态。升级保留旧设置；原来关闭的功能需要在面板中主动开启。
 5. Codex、Claude 等外部 Agent 新建会话，重新发现 memo MCP 工具。
 
 需要 Node 22.13+、DSH Go 2.3.3+ 与兼容的本机桥接。默认无需额外 API Key，也不要求下载语义模型。手机上无需编译。

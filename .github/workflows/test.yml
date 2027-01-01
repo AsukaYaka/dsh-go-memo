@@ -78,6 +78,21 @@ jobs:
           cd ../artifacts
           sha256sum *.tgz > SHA256SUMS.txt
           cp ../docs/INSTALL-PREVIEW.md INSTALL.md
+      - name: 记录安装包对应的提交
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          BUILD_BRANCH: ${{ github.ref_name }}
+          BUILD_RUN: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          fs.writeFileSync('artifacts/build-info.json', JSON.stringify({
+            commit: process.env.BUILD_SHA,
+            branch: process.env.BUILD_BRANCH,
+            run: process.env.BUILD_RUN,
+            builtAt: new Date().toISOString(),
+          }, null, 2) + '\n')
+          JS
       - uses: actions/upload-artifact@v7
         with:
           name: dsh-go-memo-native

@@ -11,7 +11,7 @@ const text = (value, size = 'body', tone) => ({
 })
 const caption = (value) => text(value, 'caption', 'muted')
 const heading = (value) => ({ type: 'text', text: value, style: { size: 'subtitle', weight: 'semibold' } })
-const button = (label, action, icon) => ({ label, action, ...(icon && { icon }) })
+const button = (label, action, icon, primary = false) => ({ label, action, ...(icon && { icon }), ...(primary && { style: 'primary' }) })
 const actions = (...items) => ({ type: 'actions', items: items.filter(Boolean) })
 const stack = (...children) => ({
   type: 'stack',
@@ -65,6 +65,10 @@ const list = (items) => ({ type: 'list', items })
 const callout = (value, tone = 'info') => ({ type: 'callout', text: value, tone })
 const act = (id, args) => ({ id, args })
 const back = (label = '返回') => actions(button(label, 'page-back', 'reply'))
+const timeLabel = (ts) => {
+  const d = new Date(Number(ts))
+  return dateLabel(ts) + (Number.isFinite(d.getTime()) && Number(ts) ? ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '')
+}
 
 export function noteRow(note, extra = {}) {
   return {
@@ -85,47 +89,83 @@ function paged(notes, state, message = '试试其他关键词，或清除筛选�
         caption('第 ' + (page.index + 1) + ' / ' + page.pages + ' 页 · 共 ' + notes.length + ' 条'),
         actions(
           page.index > 0 && button('上一页', 'page-prev', 'reply'),
-          page.index + 1 < page.pages && button('下一页', 'page-next', 'arrow'),
+          page.index + 1 < page.pages && button('下一页', 'page-next', 'more'),
         ),
       ),
   ].filter(Boolean)
 }
 
+function memoryStatus(cfg) {
+  if (!cfg.enabled) return {
+    title: '记忆已暂停', tone: 'muted',
+    detail: '暂不保存，也不自动使用记忆。已有内容还在，随时可以继续。',
+  }
+  if (!cfg.autoInject) return {
+    title: '自动补充背景已关闭', tone: 'warn',
+    detail: cfg.extract === 'off'
+      ? '不会自动记录新内容，也不会在 DSH 回答前补充旧记忆。仍可手动管理。'
+      : '仍按你选择的方式记录，但 DSH 回答前不会自动带上旧记忆。',
+  }
+  if (cfg.extract === 'off') return {
+    title: '只使用已保存的记忆', tone: 'info',
+    detail: '回答时会参考相关背景。自动记录已关闭，需要时可以手动记一条。',
+  }
+  if (cfg.extract === 'api') return {
+    title: '新记忆由你确认', tone: 'info',
+    detail: '回答时会参考相关背景。额外服务提取的新内容，确认后才会记住。',
+  }
+  if (cfg.extract === 'host') return {
+    title: '当前模型帮助记忆', tone: 'good',
+    detail: '回答时自动补充背景，由当前对话模型判断和保存值得记住的内容。',
+  }
+  return {
+    title: '记忆正在工作', tone: 'good',
+    detail: '直接聊天即可。明确的个人事实及时记下，相关背景会在后续 DSH 对话中自动补充。',
+  }
+}
+
+function useSummary(m) {
+  if (!m.hasSession) return '在具体对话中打开，可查看那次回答用了什么背景。'
+  if (!m.inject) return '这段对话还没有 DSH 记忆使用记录。'
+  const count = m.inject.injected?.length || 0
+  return count ? '最近一次 DSH 回答前补充了 ' + count + ' 条背景。' : '最近一次没有补充记忆，点开查看。'
+}
+
 function home(m) {
   const { snap, cfg } = m
+  const status = memoryStatus(cfg)
+  const profile = snap.active.filter((n) => ['profile', 'preference'].includes(n.memory?.category))
+  const recent = [...snap.active].sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0) || a.id.localeCompare(b.id))
   return [
     {
-      type: 'row',
-      style: { columns: [3, 2], align: 'center', gap: 'S' },
-      children: [
-        stack(
-          heading(snap.active.length + ' 条记忆'),
-          caption(snap.tags.length + ' 个标签 · ' + snap.pinned.length + ' 条常驻'),
-        ),
-        actions(button('记一条', 'open-write', 'add', true)),
-      ],
+      type: 'text', text: snap.active.length ? '聊过的事，接着聊' : '让每次聊天，都接得上',
+      style: { size: 'title', weight: 'bold' },
     },
+    caption(snap.active.length ? '已记住 ' + snap.active.length + ' 件事，你随时可以修改或忘记。' : '记住你的偏好和背景，新对话也不用从头介绍。'),
     card(
-      heading(!cfg.enabled ? '记忆已暂停' : cfg.extract === 'auto' ? '智能记忆已开启' : cfg.extract === 'host' ? '当前模型负责记忆' : cfg.extract === 'api' ? '提取后等待你确认' : '自动记忆未开启'),
-      caption(!cfg.enabled ? '开启后恢复跨对话记忆。' : cfg.extract === 'auto'
-        ? '直接聊天即可。明确的个人事实在本机即时保存，复杂事实由当前模型整理。'
-        : cfg.extract === 'off' ? '旧设置已保留。开启智能记忆后，无需另配 API Key。' : '可在管理中调整记忆方式。'),
-      caption(cfg.autoInject ? 'DSH 回答前自动补充背景；外部 Agent 通过记忆工具读取。' : '自动补充背景已关闭。'),
+      { type: 'badge', text: status.title, tone: status.tone },
+      text(status.detail),
       actions(
-        (!(cfg.enabled && cfg.autoInject && cfg.extract === 'auto')) && button('开启智能记忆', 'enable-memory', 'sparkle'),
-        button('关于你的记忆', 'open-profile', 'user'),
-        button('这次用到什么', 'open-inject', 'info'),
+        !cfg.enabled && button('继续使用记忆', 'resume-memory', 'play', true),
+        cfg.enabled && cfg.extract === 'off' && button('开启智能记忆', 'enable-memory', 'sparkle', true),
+        cfg.enabled && !cfg.autoInject && cfg.extract !== 'off' && button('调整自动使用', 'open-tidy', 'settings'),
+        button('怎样使用', 'open-guide', 'question'),
       ),
     ),
-    form('search', '搜索记忆', field('homeQuery', '搜索', { placeholder: '关键词、人物或标签' })),
+    actions(button('记一条', 'open-write', 'add', true), button('查看全部', 'browse-all', 'list')),
+    profile.length > 0 && card(
+      heading('关于你'),
+      list(profile.slice(0, 3).map((n) => noteRow(n, { subtitle: n.memory?.category === 'preference' ? '你的偏好' : '你说过的个人背景' }))),
+      actions(button('查看关于你的记忆', 'open-profile', 'user')),
+    ),
     snap.active.length
       ? stack(
-          heading('最近记录'),
-          list(snap.active.slice(0, 8).map((n) => noteRow(n))),
-          actions(button('查看全部', 'browse-all', 'list'), button('常驻记忆', 'open-pinned', 'pin')),
+          heading('最近记住的事'),
+          list(recent.slice(0, 5).map((n) => noteRow(n, { subtitle: '记于 ' + dateLabel(n.ts) }))),
         )
-      : empty('可以直接开始聊天', '试着说「我住在杭州」或「以后用中文回答」。也可以点「记一条」。'),
-    caption('同一主机上的对话共享记忆。记忆保存在本机，无需安装模型即可使用。'),
+      : empty('可以直接开始聊天', '告诉 AI 你的偏好，或说「记住：以后回答简短一些」。示例不会自动存入记忆。', 'chat'),
+    list([link('这次用到什么', useSummary(m), 'open-inject', 'history')]),
+    caption('记忆保存在当前主机。无需另配密钥或下载模型，即可开始使用。'),
   ]
 }
 
@@ -136,10 +176,12 @@ function search(m) {
     tags.push([s.cat, s.cat])
   const notes = filterNotes(snap.active, s)
   return [
+    heading('全部记忆'),
+    caption('点开一条即可修改或忘记。'),
     form(
       'search',
       '搜索',
-      field('query', '关键词', { placeholder: '多个词用空格隔开' }),
+      field('query', '想找什么', { placeholder: '搜索人物、偏好或一件事' }),
       fold(
         '筛选条件',
         select('cat', '分类', [['all', '全部标签'], ['__none', '未分类'], ...tags]),
@@ -162,7 +204,11 @@ function search(m) {
         ]),
       ),
     ),
-    actions(button('按意思找', 'open-semantic', 'sparkle'), button('清除筛选', 'clear-filter', 'clear')),
+    actions(
+      button('记一条', 'open-write', 'add'),
+      button('按意思找', 'open-semantic', 'sparkle'),
+      Boolean(s.query || s.cat || s.src !== 'all' || s.range !== 'all') && button('清除筛选', 'clear-filter', 'clear'),
+    ),
     !s.query &&
       history.length > 0 &&
       fold(
@@ -221,7 +267,7 @@ function review(m) {
       years.size > 6 &&
         actions(
           s.page > 0 && button('上一页', 'page-prev', 'reply'),
-          (s.page + 1) * 6 < years.size && button('下一页', 'page-next', 'arrow'),
+          (s.page + 1) * 6 < years.size && button('下一页', 'page-next', 'more'),
         ),
       back('返回时间轴'),
     ]
@@ -231,40 +277,90 @@ function review(m) {
 
 function manage(m) {
   const { snap, cfg, pendingCount } = m
+  const status = memoryStatus(cfg)
   return [
-    heading('管理'),
-    card(
-      heading('整理记忆'),
-      list([
-        link('待确认', '审核自动提取的内容', 'open-cands', 'inbox', pendingCount + ' 条'),
-        link('分类与标签', '浏览、合并与批量整理', 'open-cats', 'folder', snap.tags.length + ' 个'),
-        link('常驻记忆', '每轮提供的长期口径', 'open-pinned', 'pin', snap.pinned.length + ' 条'),
-        link('重复与矛盾', '先对照原文，再决定如何处理', 'open-conflicts', 'search'),
-        link('回收站', '恢复或永久删除已作废的记录', 'open-trash', 'archive', snap.trash.length + ' 条'),
+    heading('记忆设置'),
+    { type: 'badge', text: status.title, tone: status.tone },
+    form(
+      'save-preferences', '保存偏好',
+      select('enabled', '使用记忆', [['on', '开启'], ['off', '暂停保存和使用']]),
+      select('autoInject', '回答前自动补充背景', [['on', '开启'], ['off', '关闭']]),
+      select('extractMode', '怎样记住新内容', [
+        ['auto', '智能记忆（推荐）'], ['off', '由我手动记录'],
+        ['host', '交给当前对话模型'], ['api', '额外服务提取，逐条确认'],
       ]),
     ),
+    caption('暂停会保留已有记忆。自动补充背景用于 DSH 对话；外部 Agent 的用法见「怎样使用」。'),
+    pendingCount > 0 && list([link('有 ' + pendingCount + ' 条新记忆待确认', '核对内容和出处后再记住', 'open-cands', 'check')]),
     card(
-      heading('检索与保存'),
+      heading('你的数据'),
       list([
-        link('本地语义模型', '下载、修复与运行验证', 'open-model', 'sparkle'),
-        link('备份与导出', '完整备份、文本导出与导入', 'open-backups', 'save'),
-        link('这次用到的记忆', '查看当前会话最近的注入记录', 'open-inject', 'history'),
+        link('关于你的记忆', '查看已保存的个人背景和偏好', 'open-profile', 'user'),
+        link('回收站', '恢复或移除已忘记的内容', 'open-trash', 'archive', snap.trash.length + ' 条'),
+        link('备份与导出', '保存副本，或从备份恢复', 'open-backups', 'save'),
+        link('回顾往事', '按月份翻阅，或随机重温', 'open-again', 'history'),
       ]),
     ),
-    card(
-      heading('偏好'),
+    fold(
+      '进阶选项',
       list([
-        link('全部设置', cfg.enabled ? '已开启 · 下一轮应用设置' : '已暂停', 'open-settings', 'settings'),
-        link(
-          '自动提取',
-          cfg.extract === 'off' ? '已关闭' : cfg.extract === 'api' ? '使用外部 API' : '使用宿主模型',
-          'open-extract-set',
-          'robot',
-        ),
-        link('常规体检', '源数据、写锁与备份状态', 'open-health', 'wrench'),
-        link('关于与反馈', '版本、问题反馈与项目主页', 'open-about', 'info'),
+        link('回答背景与检索参数', '条数、字数和有效期', 'open-settings', 'settings'),
+        link('记录方式与额外服务', cfg.extract === 'api' ? '正在使用额外服务' : '当前模式无需额外服务', 'open-extract-set', 'robot'),
+        link('按意思查找', '可选的本地模型', 'open-model', 'sparkle'),
+        link('整理记忆', '标签、常驻与重复检查', 'open-organize', 'folder'),
+        link('检查运行状态', '源数据、写锁与备份状态', 'open-health', 'wrench'),
       ]),
     ),
+    list([
+      link('怎样使用', '跨对话记忆、修改与忘记', 'open-guide', 'question'),
+      link('关于与反馈', '版本 ' + m.version, 'open-about', 'info'),
+    ]),
+  ]
+}
+
+function organize(m) {
+  return [
+    heading('整理记忆'),
+    list([
+      link('待确认', '审核额外服务提取的内容', 'open-cands', 'check', m.pendingCount + ' 条'),
+      link('分类与标签', '浏览、合并与批量整理', 'open-cats', 'folder', m.snap.tags.length + ' 个'),
+      link('常驻记忆', '优先提供的长期口径', 'open-pinned', 'pin', m.snap.pinned.length + ' 条'),
+      link('重复与矛盾', '对照原文后再处理', 'open-conflicts', 'search'),
+    ]),
+    back(),
+  ]
+}
+
+function guide(m) {
+  const bridge = m.bridge?.state
+  const bridgeText = bridge === 'ready'
+    ? '外部 Agent 的记忆工具已注册。升级后新建会话，让 Codex、Claude 等客户端发现 memo 工具；它们需在每轮调用 memo_context 才能取得背景。'
+    : bridge === 'unsupported'
+      ? '当前桥接不支持向外部 Agent 提供记忆工具。DSH 对话可正常使用；外部 Agent 需升级主机桥接。'
+      : bridge === 'error'
+        ? '外部 Agent 的记忆工具暂未连接。可先使用 DSH 对话，并在检查运行状态或重启引擎后重试。'
+        : 'DSH 对话会自动补充背景。外部 Agent 还需兼容的主机桥接与 memo 工具；是否读写记忆取决于客户端和模型。'
+  return [
+    heading('不必学设置，直接聊'),
+    { type: 'steps', items: [
+      { label: '告诉它一件值得记住的事', status: 'current', detail: '例如「以后回答简短一些」。个人背景、稳定偏好适合长期记住。' },
+      { label: '新建对话，接着聊', status: 'todo', detail: '相关背景会在 DSH 回答前补充，不需要重新介绍。保存结果可在首页核对。' },
+      { label: '有变化，就纠正', status: 'todo', detail: '直接说明新情况；也可点开记忆修改，或点「忘记这条」。' },
+    ] },
+    card(
+      heading('试一试'),
+      caption('按钮只把示例放进输入框，由你决定是否发送。请按真实偏好修改。'),
+      actions(button('填写第一句话', 'demo-first', 'chat', true), button('填写新对话追问', 'demo-recall', 'reply')),
+    ),
+    fold(
+      '记住什么，由你决定',
+      text('记忆会参考你明确说过的长期事实和偏好。临时任务、引用、猜测和密码密钥不应保存。'),
+      text('说「这轮别记」可阻止本轮保存；这不会删除聊天记录或关闭已有背景的读取。'),
+      text('忘记会停止后续使用并移入回收站。本机历史和已有备份仍可能保留。'),
+    ),
+    fold('Codex、Claude 等外部 Agent', text(bridgeText), caption('同一主机共享记忆，不同主机不会自动同步。')),
+    list([link('查看这次用到的背景', useSummary(m), 'open-inject', 'history')]),
+    back(),
   ]
 }
 
@@ -272,85 +368,57 @@ function detail(m) {
   const { state: s, snap } = m
   const n = snap.byId.get(s.openId)
   if (!n) return [empty('这条记忆已不存在', '返回列表重新选择。'), back()]
-  if (s.edit)
+  const active = !n.deleted && !n.supersededBy
+  if (s.edit && active)
     return [
       heading('修改记忆'),
-      caption('保存后保留旧版本。'),
-      form(
-        'save-edit',
-        '保存修改',
-        field('editText', '正文', { multiline: true, maxLines: 8, maxLength: 1000 }),
-      ),
+      caption('写下现在的情况，保存后会保留旧版本。'),
+      form('save-edit', '保存修改', field('editText', '记忆内容', { multiline: true, maxLines: 8, maxLength: 1000 })),
       actions(button('取消修改', 'edit-cancel', 'reply')),
     ]
   return [
-    back(),
+    back('返回记忆列表'),
     s.notice && callout(s.notice, 'good'),
-    n.deleted && callout('这条已在回收站，恢复后才会参与检索。', 'warn'),
-    n.supersededBy && callout('这是旧版本，当前检索使用修改后的版本。'),
+    n.deleted && callout('已经忘记这条，不会再用来补充回答。可从回收站恢复。', 'warn'),
+    n.supersededBy && callout('这是旧版本。后续回答会使用修改后的记忆。'),
     card(
       text(n.text),
-      caption(dateLabel(noteTime(n)) + ' · ' + (noteKind(n) === 'event' ? '生活事件' : '长期事实')),
+      caption(dateLabel(noteTime(n)) + ' · ' + (noteKind(n) === 'event' ? '一段经历' : '长期记忆')),
     ),
-    (n.tags || []).length > 0 && caption(n.tags.join(' · ')),
-    n.supersededBy && actions(button('打开新版本', act('open-note', { id: n.supersededBy }), 'arrow')),
-    !n.deleted &&
-      !n.supersededBy &&
-      actions(
-        button(String(n.text).length > 1000 ? '在对话中修改' : '修改', 'open-edit', 'edit', true),
-        button(n.pinned ? '取消常驻' : '设为常驻', 'pin-note', 'pin'),
-        button('复制', 'copy-note', 'copy'),
-      ),
-    !n.deleted &&
-      !n.supersededBy &&
-      fold(
-        '分类与标签',
-        form('add-tag', '添加标签', field('tag', '新标签', { maxLength: 12 })),
-        form(
-          'remove-tag',
-          '移除标签',
-          select(
-            'removeTag',
-            '已有标签',
-            (n.tags || []).slice(0, 24).map((t) => [t, t]),
-          ),
-        ),
-        form(
-          'set-kind',
-          '更改类型',
-          select('kind', '类型', [
-            ['fact', '长期事实'],
-            ['event', '生活事件'],
-          ]),
-        ),
-      ),
-    fold(
-      '来源与历史',
-      {
-        type: 'keyValue',
-        items: [
-          ['记录时间', dateLabel(n.ts)],
-          ['事件时间', dateLabel(n.eTs)],
-          ['出处', String(n.evidence || '手动记录').slice(0, 160)],
-          ['记录 ID', n.id],
-        ],
-      },
-      m.related?.length ? list(m.related.slice(0, 12).map((n) => noteRow(n))) : caption('暂无关联记忆。'),
-      ...snap.notes
-        .filter((old) => old.supersededBy === n.id)
-        .slice(0, 8)
-        .map((old) => actions(button('查看上一版本', act('open-note', { id: old.id }), 'history'))),
+    n.supersededBy && actions(button('查看现在的记忆', act('open-note', { id: n.supersededBy }), 'reply', true)),
+    active && actions(
+      button(String(n.text).length > 1000 ? '在对话中修改' : '修改', 'open-edit', 'edit', true),
+      button(s.confirm === 'forget:' + n.id ? '确认忘记这条' : '忘记这条', 'forget', 'archive'),
     ),
-    n.deleted
-      ? actions(
-          button(s.confirm === 'restore:' + n.id ? '确认恢复' : '恢复这一条', 'restore', 'refresh'),
-          button(s.confirm === 'purge:' + n.id ? '确认永久删除' : '永久删除', 'purge', 'delete'),
-        )
-      : !n.supersededBy &&
-        actions(
-          button(s.confirm === 'forget:' + n.id ? '确认移入回收站' : '移入回收站', 'forget', 'archive'),
-        ),
+    s.confirm === 'forget:' + n.id && callout('确认后，这条不再用于后续回答，并移入回收站。旧版本和已有备份可能保留。', 'warn'),
+    s.confirm === 'purge:' + n.id && callout('确认后从当前记忆库移除。为防误删会保留本机快照，已有备份不会一起删除。', 'warn'),
+    s.confirm === 'restore:' + n.id && callout('确认后，这条将重新参与后续回答的背景检索。'),
     s.confirm && actions(button('取消操作', 'cancel-confirm', 'clear')),
+    active && fold(
+      '更多操作',
+      caption('常驻记忆会优先补充，仍受每轮条数和字数限制。'),
+      actions(button(n.pinned ? '取消常驻' : '设为常驻', 'pin-note', 'pin'), button('复制内容', 'copy-note', 'copy')),
+      form('add-tag', '添加标签', field('tag', '新标签', { maxLength: 12 })),
+      (n.tags || []).length > 0 && form('remove-tag', '移除标签', select('removeTag', '已有标签', (n.tags || []).slice(0, 24).map((t) => [t, t]))),
+      form('set-kind', '更改类型', select('kind', '记忆类型', [['fact', '长期事实'], ['event', '生活事件']])),
+    ),
+    fold(
+      '来源与修改历史',
+      { type: 'keyValue', items: [
+        ['记下的时间', dateLabel(n.ts)],
+        ...(n.eTs ? [['事情发生的时间', dateLabel(n.eTs)]] : []),
+        ['怎么记下的', String(n.evidence || '手动记录').slice(0, 160)],
+        ...((n.tags || []).length ? [['标签', n.tags.join(' · ').slice(0, 200)]] : []),
+      ] },
+      m.related?.length ? list(m.related.slice(0, 8).map((n) => noteRow(n))) : caption('暂无关联记忆。'),
+      ...snap.notes.filter((old) => old.supersededBy === n.id).slice(0, 8).map((old) =>
+        actions(button('查看上一版本', act('open-note', { id: old.id }), 'history'))),
+      caption('记录编号：' + n.id),
+    ),
+    n.deleted && actions(
+      button(s.confirm === 'restore:' + n.id ? '确认恢复' : '恢复这条', 'restore', 'refresh'),
+      button(s.confirm === 'purge:' + n.id ? '确认从库中移除' : '从库中移除', 'purge', 'delete'),
+    ),
   ]
 }
 
@@ -360,16 +428,16 @@ function settings() {
     ['off', '关闭'],
   ]
   return [
-    heading('全部设置'),
+    heading('回答背景与检索参数'),
     form(
       'save-settings',
-      '保存全部设置',
+      '保存参数',
       card(
         heading('记忆与回答'),
-        select('enabled', '总开关', onOff),
-        select('autoInject', '自动注入', onOff),
-        numeric('recallLimit', '每轮最多注入几条', 1, 10),
-        numeric('injectBudget', '注入字数上限', 120, 2000),
+        select('enabled', '使用记忆', onOff),
+        select('autoInject', '回答前自动补充背景', onOff),
+        numeric('recallLimit', '每轮最多提供几条背景', 1, 10),
+        numeric('injectBudget', '背景内容字数上限', 120, 2000),
       ),
       fold(
         '检索与归档',
@@ -380,7 +448,7 @@ function settings() {
         numeric('semanticMinScore', '语义命中门槛', 0.3, 0.95, 0.01),
         numeric('minScore', '关键词命中门槛', 0, 20),
         numeric('minQueryChars', '最短问题字数', 1, 50),
-        numeric('expireDays', '淡忘天数（0 为永不）', 0, 3650),
+        numeric('expireDays', '只使用多少天内的记忆（0 为不限）', 0, 3650),
         numeric('archiveEvery', '每多少轮提醒归档（0 为关闭）', 0, 100),
       ),
       fold(
@@ -424,7 +492,7 @@ function modelView() {
 function extraction(m) {
   const { cfg } = m
   return [
-    heading('自动提取'),
+    heading('怎样记住新内容'),
     caption('推荐智能记忆：明确的个人事实即时保存，复杂事实由当前对话模型整理；额外 API 提取的内容先进入待确认。'),
     form(
       'pick-extract',
@@ -436,8 +504,8 @@ function extraction(m) {
         ['api', '外部 API'],
       ]),
     ),
-    card(
-      heading('外部 API'),
+    cfg.extract === 'api' && card(
+      heading('额外服务连接'),
       caption('开启外部 API 后会向填写的服务发送相关对话，并产生调用费用。密钥保存后不回显。'),
       form(
         'save-extract-api',
@@ -459,10 +527,14 @@ function extraction(m) {
 function secondary(m) {
   const { state: s, snap } = m
   switch (s.sub) {
+    case 'guide':
+      return guide(m)
+    case 'organize':
+      return organize(m)
     case 'profile':
       return [
         heading('关于你的记忆'),
-        caption('姓名、居住地和偏好会用于后续对话。点开可修改、移入回收站或设为常驻；删除后不再召回。'),
+        caption('这里是已保存的个人背景和偏好。点开可修改或忘记；实际使用仍受相关性和背景字数限制。'),
         ...paged(snap.active.filter((n) => ['profile', 'preference'].includes(n.memory?.category)), s, '开始聊天后，这里会逐渐记住你明确说过的个人事实和偏好。'),
         back(),
       ]
@@ -507,7 +579,7 @@ function secondary(m) {
     case 'pinned':
       return [
         heading('常驻记忆'),
-        caption('这些内容每轮都会提供，建议只保留稳定、简短的口径。'),
+        caption('这些内容会优先作为背景提供，仍受每轮条数和字数限制。适合稳定、简短的偏好。'),
         ...paged(snap.pinned, s),
         back(),
       ]
@@ -522,7 +594,7 @@ function secondary(m) {
         snap.tags.length > 40 &&
           actions(
             s.page > 0 && button('上一页', 'page-prev', 'reply'),
-            (s.page + 1) * 40 < snap.tags.length && button('下一页', 'page-next', 'arrow'),
+            (s.page + 1) * 40 < snap.tags.length && button('下一页', 'page-next', 'more'),
           ),
         actions(button('合并与删除标签', 'open-tags', 'edit')),
         back(),
@@ -718,18 +790,33 @@ function secondary(m) {
         ),
         back(),
       ]
-    case 'inject':
-      return [
-        heading('这次用到的记忆'),
-        caption(m.inject?.ts ? dateLabel(m.inject.ts) : '本会话还没有注入记录'),
-        list(
-          (m.inject?.injected || [])
-            .map((entry) => snap.byId.get(entry.id))
-            .filter(Boolean)
-            .map((n) => noteRow(n)),
-        ),
+    case 'inject': {
+      if (!m.hasSession) return [
+        heading('这次用到什么'),
+        empty('请从具体对话中打开', '这里展示 DSH 回答前实际补充的背景，不会借用其他对话的记录。', 'chat'),
         back(),
       ]
+      if (!m.inject) return [
+        heading('这次用到什么'),
+        empty('还没有使用记录', '在 DSH 对话中发一条消息后再看。外部 Agent 的工具调用不显示在这里。', 'history'),
+        back(),
+      ]
+      const entries = m.inject.injected || []
+      return [
+        heading('最近一次补充的背景'),
+        caption(timeLabel(m.inject.ts) + ' · DSH 对话 · ' + entries.length + ' 条'),
+        m.inject.query && card(heading('当时你说'), text(m.inject.query)),
+        entries.length ? list(entries.slice(0, 10).map((entry) => {
+          const n = snap.byId.get(entry.id)
+          if (!n || n.deleted) return { title: '一条已忘记或移除的记忆', subtitle: '当时曾补充，现在不会再使用', icon: 'archive' }
+          return noteRow(n, { subtitle: n.supersededBy ? '当时使用的旧版本，现已更新' : entry.pinned ? '个人背景或常驻记忆' : entry.level || '与当时的话题相关' })
+        })) : empty('这次没有补充记忆', m.inject.via === 'off'
+          ? '当时自动补充背景处于关闭状态。可到设置中开启。'
+          : '可能没有相关内容，或问题过短。记忆仍然保留，可以到「全部」中查找。', 'info'),
+        caption('这是 DSH 回答前提供给模型的背景记录；模型是否采用，取决于实际回答。外部 Agent 的调用不在这里。'),
+        back(),
+      ]
+    }
     case 'health':
       return [
         heading('常规体检'),
@@ -792,7 +879,7 @@ export function nativeView(m) {
         months.length > 40 &&
           actions(
             s.page > 0 && button('上一页', 'page-prev', 'reply'),
-            (s.page + 1) * 40 < months.length && button('下一页', 'page-next', 'arrow'),
+            (s.page + 1) * 40 < months.length && button('下一页', 'page-next', 'more'),
           ),
       ]
     } else children = review(m)
@@ -810,11 +897,10 @@ export function nativeView(m) {
         '记忆本',
         [
           ['see', '记忆'],
-          ['find', '搜索'],
-          ['again', '回顾'],
-          ['tidy', '管理'],
+          ['find', '全部'],
+          ['tidy', '设置'],
         ],
-        { type: 'segmented', value: s.tab, onChange: 'navigate' },
+        { type: 'segmented', value: s.tab === 'again' ? 'tidy' : s.tab, onChange: 'navigate' },
       ),
       ...children.filter(Boolean),
     ],

@@ -127,6 +127,40 @@ test('工具步骤重组保留记忆；同一个 assembly 不重复追加', asyn
   assert.ok((await h.assemble('s')).some((c) => c.name === 'dsh-memo'))
 })
 
+test('同一 assembly 中的记忆在修改、遗忘和关闭后立即刷新', async (t) => {
+  const f = fixture(t), h = host(f.env)
+  const assembly = { contexts: [{ name: 'other-plugin', text: '保留其它插件内容' }] }
+  h.user('s', '我住在杭州')
+  await h.assemble('s', assembly)
+  assert.ok(assembly.contexts.find((c) => c.name === 'dsh-memo').text.includes('杭州'))
+  const updated = await h.tools.get('memo_remember').execute({ text: '用户住在上海' })
+  await h.assemble('s', assembly)
+  const current = assembly.contexts.find((c) => c.name === 'dsh-memo').text
+  assert.ok(current.includes('上海'))
+  assert.ok(!current.includes('杭州'))
+  await h.tools.get('memo_forget').execute({ id: updated.id })
+  await h.assemble('s', assembly)
+  assert.ok(!assembly.contexts.some((c) => c.name === 'dsh-memo'))
+  assert.ok(assembly.contexts.some((c) => c.name === 'dsh-memo:policy'))
+  saveConfigFile({ enabled: false }, f.env)
+  await h.assemble('s', assembly)
+  assert.deepEqual(assembly.contexts, [{ name: 'other-plugin', text: '保留其它插件内容' }])
+})
+
+test('同一 assembly 换到不记录轮次时撤回原来的保存策略', async (t) => {
+  const f = fixture(t), h = host(f.env)
+  const assembly = { contexts: [] }
+  h.user('s', '普通问题')
+  await h.assemble('s', assembly)
+  assert.match(assembly.contexts.find((c) => c.name === 'dsh-memo:policy').text, /主动.*保存/)
+  h.user('s', '这轮不要记录')
+  await h.assemble('s', assembly)
+  const policies = assembly.contexts.filter((c) => c.name === 'dsh-memo:policy')
+  assert.equal(policies.length, 1)
+  assert.match(policies[0].text, /不记录/)
+  assert.ok(!policies[0].text.includes('主动'))
+})
+
 test('显式未知会话不借用其它会话内容；过时异步组装作废', async (t) => {
   const f = fixture(t), h = host(f.env, { extract: 'off' })
   addNote({ text: '插件清理之前先备份', kind: 'fact' }, f.env)

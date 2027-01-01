@@ -81,7 +81,7 @@ ok('面板 data 初始化设置与搜索表单，不再空白', () => {
   }
   def.actions['open-settings']({})
   const copy = JSON.stringify(def.view())
-  assert.ok(copy.includes('每轮最多注入几条'))
+  assert.ok(copy.includes('每轮最多提供几条背景'))
 })
 
 ok('记一条：走 store（判重 + 重建 INDEX）', () => {
@@ -178,7 +178,7 @@ ok('导出成文本只含有效条目，不含被取代旧版本', () => {
 ok('全部设置进入面板：12 项能保存并回读', () => {
   def.actions['open-settings']({})
   const viewText = JSON.stringify(def.view())
-  for (const label of ['总开关', '自动注入', '语义检索', '语义命中门槛', '每多少轮提醒归档']) {
+  for (const label of ['使用记忆', '回答前自动补充背景', '语义检索', '语义命中门槛', '每多少轮提醒归档']) {
     assert.ok(viewText.includes(label), `设置页缺少 ${label}`)
   }
   const r = def.actions['save-settings'](
@@ -298,10 +298,10 @@ ok('常驻记忆：设为常驻、取消，并在页面显示', () => {
 ok('切换会话后不会沿用上一个会话的面板状态', () => {
   def.view({ sessionId: 'session-a' })
   def.actions['open-settings']({ sessionId: 'session-a' })
-  assert.ok(JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存全部设置'))
-  assert.ok(!JSON.stringify(def.view({ sessionId: 'session-b' })).includes('保存全部设置'))
+  assert.ok(JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存参数'))
+  assert.ok(!JSON.stringify(def.view({ sessionId: 'session-b' })).includes('保存参数'))
   assert.ok(
-    JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存全部设置'),
+    JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存参数'),
     '切回原会话应保留状态',
   )
 })
@@ -309,7 +309,7 @@ ok('切换会话后不会沿用上一个会话的面板状态', () => {
 ok('原生导航动作按会话更新，不污染其他会话', () => {
   def.actions.navigate({ sessionId: 'session-b' }, { value: { value: 'tidy' } })
   assert.ok(JSON.stringify(def.view({ sessionId: 'session-b' })).includes('整理记忆'))
-  assert.ok(JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存全部设置'))
+  assert.ok(JSON.stringify(def.view({ sessionId: 'session-a' })).includes('保存参数'))
 })
 
 ok('详情返回后保留搜索条件和分页', () => {

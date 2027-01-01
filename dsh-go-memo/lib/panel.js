@@ -130,7 +130,7 @@ function formData(s) {
   const cfg = loadConfig(),
     n = snapshot().byId.get(s.openId)
   return {
-    navTab: s.tab,
+    navTab: s.tab === 'again' ? 'tidy' : s.tab,
     homeQuery: '',
     query: s.query,
     cat: s.cat || 'all',
@@ -180,7 +180,7 @@ function formData(s) {
   }
 }
 
-function modelFor(s, scope) {
+function modelFor(s, scope, runtime) {
   const cfg = loadConfig(),
     snap = snapshot()
   const candidates =
@@ -197,13 +197,17 @@ function modelFor(s, scope) {
     history: s.tab === 'find' ? readSearchHistory(process.env, 5) : [],
     conflicts: [],
     backups: [],
+    hasSession: Boolean(scope?.sessionId),
+    bridge: runtime.bridge || { state: 'unknown' },
   }
   if (['conflict', 'conflicts'].includes(s.sub)) m.conflicts = findContradictions(process.env)?.pairs || []
   if (['backups', 'backup-detail'].includes(s.sub)) m.backups = backupFiles(exportDir())
   if (s.sub === 'extract-set') m.apiTest = readApiTest()
-  if (s.sub === 'inject') {
-    m.inject = readLastInject(process.env, scope?.sessionId || '')
-    if (scope?.sessionId && m.inject?.sessionId !== scope.sessionId) m.inject = null
+  if (['inject', 'guide'].includes(s.sub) || (s.tab === 'see' && !s.sub && !s.openId)) {
+    // A global activity record belongs to no particular open conversation.
+    // Never present it as evidence for a feature-page or another session.
+    m.inject = scope?.sessionId ? readLastInject(process.env, scope.sessionId) : null
+    if (m.inject?.sessionId !== scope?.sessionId) m.inject = null
   }
   if (s.openId) {
     try {
@@ -268,6 +272,16 @@ function controller(s, scope, notify) {
       saveConfigFile({ enabled: true, autoInject: true, extract: 'auto' })
       return refresh(toast('智能记忆已开启，直接聊天即可'))
     },
+    'pause-memory': () => {
+      saveConfigFile({ enabled: false })
+      return refresh(toast('记忆已暂停，已有内容仍可查看'))
+    },
+    'resume-memory': () => {
+      saveConfigFile({ enabled: true })
+      return refresh(toast('记忆已恢复，保留原有设置'))
+    },
+    'demo-first': () => ({ insert: '以后请用中文回答。', ...toast('已放入输入框，由你决定是否发送') }),
+    'demo-recall': () => ({ insert: '你还记得我希望用什么语言回答吗？', ...toast('新建对话后发送，检查是否记得') }),
     navigate: (_, e) => {
       const tab = String(valueOf(e, 'navTab'))
       return root(['see', 'find', 'again', 'tidy'].includes(tab) ? tab : 'see')
@@ -489,13 +503,27 @@ function controller(s, scope, notify) {
       saveConfigFile(patch)
       return refresh(toast('设置已保存，下一轮生效'))
     },
+    'save-preferences': (_, e) => {
+      const v = e?.value || {}, patch = {}
+      for (const key of ['enabled', 'autoInject']) {
+        if (!(key in v)) continue
+        if (!['on', 'off', true, false].includes(v[key])) return toast('请选择开启或关闭')
+        patch[key] = v[key] === 'on' || v[key] === true
+      }
+      if ('extractMode' in v) {
+        if (!['auto', 'off', 'host', 'api'].includes(v.extractMode)) return toast('请选择记忆方式')
+        patch.extract = v.extractMode
+      }
+      saveConfigFile(patch)
+      return refresh(toast('偏好已保存，下一轮生效'))
+    },
     'save-sources': (_, e) => {
       saveConfigFile({ eventSources: splitTags(e?.value?.sources) })
       return refresh(toast('来源名单已保存'))
     },
     'pick-extract': (_, e) => {
       const mode = String(e?.value?.extractMode ?? e?.value?.mode ?? 'off')
-      if (!['off', 'host', 'api'].includes(mode)) return toast('请选择提取方式')
+      if (!['auto', 'off', 'host', 'api'].includes(mode)) return toast('请选择提取方式')
       saveConfigFile({ extract: mode })
       return refresh(toast('提取方式已保存'))
     },
@@ -692,6 +720,8 @@ function controller(s, scope, notify) {
     },
   }
   const routes = {
+    guide: 'guide',
+    organize: 'organize',
     profile: 'profile',
     write: 'write',
     cats: 'cats',
@@ -755,7 +785,7 @@ function controller(s, scope, notify) {
   )
 }
 
-export function installPanel(ctx) {
+export function installPanel(ctx, runtime = {}) {
   const states = new Map(),
     subscriptions = new Set()
   const stateFor = (scope) => {
@@ -799,7 +829,7 @@ export function installPanel(ctx) {
   const def = {
     view: (scope) => {
       try {
-        return nativeView(modelFor(stateFor(scope), scope))
+        return nativeView(modelFor(stateFor(scope), scope, runtime))
       } catch {
         return {
           v: 2,

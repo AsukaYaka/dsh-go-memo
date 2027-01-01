@@ -13,6 +13,7 @@ import { installPanel } from './panel.js'
 
 export const name = 'dsh-memo'
 export const inject = ['tools']
+const CONTEXT_NAMES = new Set(['dsh-memo', 'dsh-memo:policy', 'dsh-memo:extract-host', 'dsh-memo:nudge'])
 export { DEFAULTS } from './config.js'
 export { isFollowUpPrompt, pickPinnedNotes, renderPinnedBlock, PINNED_MAX, PINNED_TEXT_BUDGET, MEMORY_NATURAL_HINT } from './recall.mjs'
 
@@ -141,15 +142,24 @@ export function apply(ctx, liveConfig = {}) {
 
   ctx.on('system-prompt/assemble', async (assembly, host, next) => {
     try {
+      if (!Array.isArray(assembly?.contexts)) return next()
+      // Hosts may reuse an assembly between tool steps. Rebuild our contexts so
+      // corrections, forgetting and changed settings cannot leave stale text.
+      for (let i = assembly.contexts.length - 1; i >= 0; i -= 1) {
+        if (CONTEXT_NAMES.has(assembly.contexts[i]?.name)) assembly.contexts.splice(i, 1)
+      }
       const cfg = getConfig()
-      if (disposed || cfg.enabled === false || !Array.isArray(assembly?.contexts)) return next()
+      if (disposed || cfg.enabled === false) return next()
       const sid = sessionIdOf(host?.agent?.session || host?.session)
       // An explicit unknown session must never borrow another session's prompt.
       const st = states.get(sid || '__default')
       if (!st?.prompt) return next()
       const generation = st.generation
       const attach = (name, text) => {
-        if (text && !assembly.contexts.some((c) => c.name === name)) assembly.contexts.push({ name, text })
+        if (!text) return
+        const existing = assembly.contexts.find((c) => c.name === name)
+        if (existing) existing.text = text
+        else assembly.contexts.push({ name, text })
       }
       const pending = []
       const stage = (name, text) => pending.push({ name, text })
@@ -190,7 +200,8 @@ export function apply(ctx, liveConfig = {}) {
   try {
     ctx.on?.('dispose', () => { disposed = true; states.clear(); subscriptions.clear() })
     ctx.inject?.(['dshGo'], (scoped) => {
-      const stop = installPanel(scoped)
+      const bridge = { state: 'unsupported' }
+      const stop = installPanel(scoped, { bridge })
       let stopMcp
       try {
         if (typeof scoped.dshGo?.mcpServer === 'function') {
@@ -198,7 +209,13 @@ export function apply(ctx, liveConfig = {}) {
             name: 'memo', args: [fileURLToPath(new URL('./mcp-server.mjs', import.meta.url))],
             available: () => getConfig().enabled !== false,
           })
+          bridge.state = 'ready'
         }
+      } catch (e) {
+        bridge.state = 'error'
+        warn('扩展会话接入失败：' + e.message)
+      }
+      try {
         scoped.dshGo?.turnNote?.('used', (scope, emit) => {
           const sid = String(scope?.sessionId || '')
           if (!sid) return () => {}
@@ -206,7 +223,7 @@ export function apply(ctx, liveConfig = {}) {
           subscriptions.set(sid, subs); subs.add(emit); emit(readNotes(sid))
           return () => { subs.delete(emit); if (!subs.size) subscriptions.delete(sid) }
         })
-      } catch (e) { warn('扩展会话接入失败：' + e.message) }
+      } catch (e) { warn('回合状态暂不可用：' + e.message) }
       scoped.on?.('dispose', () => { stop?.(); stopMcp?.() })
       return stop
     })
