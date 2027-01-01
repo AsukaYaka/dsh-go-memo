@@ -97,3 +97,16 @@ test('导出新备份失败时保留同名的上一份有效备份', (t) => {
   assert.equal(fs.readFileSync(out, 'utf8'), original)
   assert.equal(fs.existsSync(out + '.tmp.' + process.pid), false)
 })
+
+test('旧库的数字字符串时间可无损备份往返，导出不制造无法导回的文件', (t) => {
+  const f = fixture(t)
+  const legacy = { id: 'legacy', text: '用户希望回答简短一些', ts: '1798848000000', tags: [] }
+  fs.writeFileSync(path.join(f.dir, 'notes.jsonl'), JSON.stringify(legacy) + '\n')
+  exportBackup(f.file, f.env)
+  importBackup(f.file, { env: f.env })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.dir, 'notes.jsonl'), 'utf8')), legacy)
+  const original = fs.readFileSync(f.file, 'utf8')
+  fs.writeFileSync(path.join(f.dir, 'notes.jsonl'), JSON.stringify({ ...legacy, tags: '错误字段' }) + '\n')
+  assert.throws(() => exportBackup(f.file, f.env), /备份.*tags/)
+  assert.equal(fs.readFileSync(f.file, 'utf8'), original)
+})

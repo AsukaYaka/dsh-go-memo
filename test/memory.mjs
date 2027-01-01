@@ -68,6 +68,17 @@ test('无需记住指令也识别姓名和偏好，语言偏好会更新而非�
   assert.equal(readNotes(f.env).filter((n) => n.supersededBy).length, 1)
 })
 
+test('暂停后共享 MCP 仍可发现，外部客户端不用重新启用就能遗忘', async (t) => {
+  const f = fixture(t), h = host(f.env)
+  const note = addNote({ text: '暂停后需要遗忘的事实' }, f.env)
+  saveConfigFile({ enabled: false }, f.env)
+  const bridge = h.bridges[0][1]
+  assert.equal(bridge.available?.() ?? true, true)
+  const result = await h.tools.get('memo_forget').execute({ id: note.id })
+  assert.notEqual(result.ok, false)
+  assert.equal(readNotes(f.env).find((n) => n.id === note.id).deleted, true)
+})
+
 test('A → B → A 的事实变更保留历史，只保留一个有效版本', (t) => {
   const f = fixture(t)
   for (const place of ['杭州', '上海', '杭州']) captureUserMemory('我住在' + place, f)

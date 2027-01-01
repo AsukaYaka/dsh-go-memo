@@ -1,4 +1,4 @@
-// 索引层：把 notes.jsonl 装进 SQLite（Node 24 内置 node:sqlite，零依赖）。
+// 索引层：把 notes.jsonl 装进 SQLite（Node 22.13+ 内置 node:sqlite，零依赖）。
 //
 // 设计原则：
 //   · notes.jsonl / edges.jsonl 是**真源**，本文件里的库只是可重建的缓存（删了 35ms 重建）
@@ -8,7 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { memoRoot, memoFile, readNotes, tokens } from './store.js'
+import { memoRoot, memoFile, readNotes, searchNotes, tokens } from './store.js'
 import { withFileLock } from './integrity.mjs'
 
 const TOPIC_DEFAULTS = {
@@ -86,22 +86,43 @@ export function ensureTopics(env) {
 const dbPath = (env) => memoFile('index.sqlite', env)
 const edgesPath = (env) => memoFile('edges.jsonl', env)
 const SCHEMA_VERSION = '2'
+const ftsConnections = new WeakSet()
+
+function enableFts(db) {
+  // SQLite builds differ across supported Node releases. Probe the module on
+  // this connection: IF NOT EXISTS alone succeeds for an old virtual table
+  // even when the current runtime cannot use its FTS5 module.
+  try {
+    db.exec('create virtual table temp.memo_fts_probe using fts5(tok)')
+  } catch (error) {
+    if (/no such module:\s*fts5/i.test(String(error?.message || error))) return false
+    throw error
+  }
+  db.exec('drop table temp.memo_fts_probe')
+  db.exec("create virtual table if not exists fts using fts5(id unindexed, tok, tokenize='unicode61')")
+  return true
+}
 
 function openDb(env) {
   fs.mkdirSync(memoRoot(env), { recursive: true })
   const db = new DatabaseSync(dbPath(env))
-  db.exec('pragma busy_timeout = 1000')
-  db.exec(`
-    create table if not exists notes(id text primary key, ts integer, text text, tags text, aliases text, deleted integer, superseded integer default 0);
-    create table if not exists note_topic(note_id text, topic text, grp text);
-    create table if not exists edges(src text, dst text, rel text, note text);
-    create table if not exists meta(k text primary key, v text);
-    create virtual table if not exists fts using fts5(id unindexed, tok, tokenize='unicode61');
-  `)
-  // 老库升级：index.sqlite 是可重建缓存，缺列就补上，不必删库。
-  const cols = db.prepare('pragma table_info(notes)').all().map((c) => c.name)
-  if (!cols.includes('superseded')) db.exec('alter table notes add column superseded integer default 0')
-  return db
+  try {
+    db.exec('pragma busy_timeout = 1000')
+    db.exec(`
+      create table if not exists notes(id text primary key, ts integer, text text, tags text, aliases text, deleted integer, superseded integer default 0);
+      create table if not exists note_topic(note_id text, topic text, grp text);
+      create table if not exists edges(src text, dst text, rel text, note text);
+      create table if not exists meta(k text primary key, v text);
+    `)
+    // 老库升级：index.sqlite 是可重建缓存，缺列就补上，不必删库。
+    const cols = db.prepare('pragma table_info(notes)').all().map((c) => c.name)
+    if (!cols.includes('superseded')) db.exec('alter table notes add column superseded integer default 0')
+    if (enableFts(db)) ftsConnections.add(db)
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
 }
 
 function stamp(env) {
@@ -136,18 +157,21 @@ export function rebuild(env, { force = false } = {}) {
     const want = stamp(env)
     const got = db.prepare('select v from meta where k = ?').get('stamp')?.v
     const schema = db.prepare('select v from meta where k = ?').get('schema')?.v
-    if (!force && got === want && schema === SCHEMA_VERSION) return { rebuilt: false }
+    const backend = ftsConnections.has(db) ? 'fts5' : 'lexical'
+    const indexedBackend = db.prepare('select v from meta where k = ?').get('search-backend')?.v
+    if (!force && got === want && schema === SCHEMA_VERSION && indexedBackend === backend) return { rebuilt: false }
 
     db.exec('begin immediate')
-    db.exec('delete from notes; delete from note_topic; delete from edges; delete from fts;')
+    db.exec('delete from notes; delete from note_topic; delete from edges;')
+    if (ftsConnections.has(db)) db.exec('delete from fts')
     const insNote = db.prepare('insert into notes(id, ts, text, tags, aliases, deleted, superseded) values (?, ?, ?, ?, ?, ?, ?)')
-    const insFts = db.prepare('insert into fts(id, tok) values (?, ?)')
+    const insFts = ftsConnections.has(db) ? db.prepare('insert into fts(id, tok) values (?, ?)') : null
     const insTopic = db.prepare('insert into note_topic(note_id, topic, grp) values (?, ?, ?)')
 
     let count = 0
     for (const note of readNotes(env)) {
       insNote.run(note.id, Number(note.ts) || 0, note.text || '', (note.tags || []).join(','), (note.aliases || []).join(' '), note.deleted ? 1 : 0, note.supersededBy ? 1 : 0)
-      insFts.run(note.id, [...tokens(`${note.text} ${(note.tags || []).join(' ')} ${(note.aliases || []).join(' ')}`)].join(' '))
+      insFts?.run(note.id, [...tokens(`${note.text} ${(note.tags || []).join(' ')} ${(note.aliases || []).join(' ')}`)].join(' '))
       const t = topicOf(note, topics.topics)
       if (t) insTopic.run(note.id, t.id, groupOf(note.text || '', t.groups))
       count += 1
@@ -171,6 +195,7 @@ export function rebuild(env, { force = false } = {}) {
     }
     db.prepare('insert or replace into meta(k, v) values (?, ?)').run('stamp', want)
     db.prepare('insert or replace into meta(k, v) values (?, ?)').run('schema', SCHEMA_VERSION)
+    db.prepare('insert or replace into meta(k, v) values (?, ?)').run('search-backend', backend)
     db.exec('commit')
     return { rebuilt: true, notes: count, edges: edgeCount }
   } catch (error) {
@@ -239,14 +264,18 @@ export function topicPack(topicId, env, budget = 700) {
   }
 }
 
-/** 全文检索（FTS5 + 2-gram 预分词，OR 语义）。 */
+/** 全文检索：优先 FTS5，运行时缺少模块时使用同一真源的纯 JS 词面排序。 */
 export function searchFts(query, env, limit = 5) {
   rebuild(env)
+  const fallback = () => searchNotes(query, env, limit).map(({ note, score }) => ({
+    id: note.id, ts: note.ts, text: note.text, score: -score,
+  }))
   const toks = [...tokens(query)]
   if (toks.length === 0) return []
   const match = toks.map((t) => `"${t.replace(/"/g, '""')}"`).join(' OR ')
   const db = openDb(env)
   try {
+    if (!ftsConnections.has(db)) return fallback()
     return db.prepare(`
       select o.id, o.ts, o.text, bm25(fts) as score
       from fts join notes o on o.id = fts.id
@@ -254,7 +283,7 @@ export function searchFts(query, env, limit = 5) {
       order by score limit ?
     `).all(match, limit)
   } catch {
-    return []
+    return fallback()
   } finally {
     db.close()
   }

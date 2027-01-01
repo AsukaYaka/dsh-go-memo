@@ -4,7 +4,7 @@
   "version": "0.14.0-preview.2",
   "description": "记忆本：dsh-go-memo（内核 + App 原生面板，一个包全包）",
   "scripts": {
-    "test": "node test/smoke.mjs && node test/graph.mjs && node test/integrity.mjs && node test/panel.mjs && node test/native.mjs && node test/model-install.mjs && node test/extractor.mjs && node test/apply.mjs && node test/embed.mjs && node dsh-go-memo/test/cards.mjs && node dsh-go-memo/test/contradictions.mjs && node --test test/memory.mjs test/mcp.mjs test/reliability.mjs test/experience.mjs test/core-audit.mjs test/integration-audit.mjs test/ux-audit.mjs test/backup-audit.mjs && python3 test/tokenizer-api.py && node scripts/eval-public.mjs",
+    "test": "node test/smoke.mjs && node test/graph.mjs && node test/integrity.mjs && node test/panel.mjs && node test/native.mjs && node test/model-install.mjs && node test/extractor.mjs && node test/apply.mjs && node test/embed.mjs && node dsh-go-memo/test/cards.mjs && node dsh-go-memo/test/contradictions.mjs && node --test test/memory.mjs test/mcp.mjs test/reliability.mjs test/experience.mjs test/core-audit.mjs test/integration-audit.mjs test/ux-audit.mjs test/backup-audit.mjs test/sqlite-compat.mjs && python3 test/tokenizer-api.py && node scripts/eval-public.mjs",
     "test:smoke": "node test/smoke.mjs",
     "test:graph": "node test/graph.mjs",
     "mine": "node scripts/mine-sessions.mjs",

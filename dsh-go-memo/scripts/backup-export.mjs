@@ -118,6 +118,7 @@ function exportLocked(outPath, env) {
     checksum: checksumOf(data),
     data,
   }
+  validateBackup(payload)
   fs.mkdirSync(path.dirname(outPath), { recursive: true })
   const tmp = `${outPath}.tmp.${process.pid}`
   try {
@@ -130,7 +131,10 @@ function exportLocked(outPath, env) {
 }
 
 export function readBackup(file) {
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  return validateBackup(JSON.parse(fs.readFileSync(file, 'utf8')))
+}
+
+function validateBackup(raw) {
   if (raw?.format !== FORMAT) throw new Error('不是记忆本备份文件（format 不匹配）')
   if (!Number.isInteger(raw.version) || raw.version !== VERSION) throw new Error(`不支持的备份版本 ${raw.version}，请核对文件或升级插件`)
   if (!raw.data || typeof raw.data !== 'object' || Array.isArray(raw.data)) throw new Error('备份缺少有效数据')
@@ -148,7 +152,8 @@ export function readBackup(file) {
     if (ids.has(note.id)) invalid('id 重复')
     ids.add(note.id)
     if (typeof note.text !== 'string' || !note.text.trim()) invalid('缺少正文')
-    if (typeof note.ts !== 'number' || !Number.isFinite(note.ts)) invalid('记录时间不是有效数字')
+    const timestamp = typeof note.ts === 'number' || typeof note.ts === 'string' && note.ts.trim() !== ''
+    if (!timestamp || !Number.isFinite(Number(note.ts))) invalid('记录时间不是有效数字')
     for (const key of ['tags', 'aliases']) {
       if (note[key] !== undefined && (!Array.isArray(note[key]) || note[key].some((item) => typeof item !== 'string'))) invalid(`${key} 必须是文字数组`)
     }

@@ -259,7 +259,8 @@ export function apply(ctx, liveConfig = {}) {
         if (typeof scoped.dshGo?.mcpServer === 'function') {
           stopMcp = scoped.dshGo.mcpServer('memory', {
             name: 'memo', args: [fileURLToPath(new URL('./mcp-server.mjs', import.meta.url))],
-            available: () => getConfig().enabled !== false,
+            // Keep discovery while paused so an external client can still
+            // forget existing data. Each tool enforces the current settings.
           })
           bridge.state = 'ready'
         }
