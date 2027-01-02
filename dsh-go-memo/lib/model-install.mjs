@@ -103,11 +103,15 @@ export function startModelInstall(env = process.env) {
             failed('安装已中断，可以重试')
         })
         writeStatus(env, state)
-        // The worker starts only after its PID is published, so the parent can
-        // never overwrite a completed or failed worker's result.
-        child.send('install', (error) => {
-          if (error) failed('无法启动安装，请重试')
-          if (child.connected) child.disconnect()
+        // Publish the PID first and wait until the worker has installed its
+        // listener. An early send/disconnect can lose the command during ESM
+        // initialization, leaving a worker that exits without doing any work.
+        child.once('message', (message) => {
+          if (message !== 'ready') return
+          child.send('install', (error) => {
+            if (error) failed('无法启动安装，请重试')
+            if (child.connected) child.disconnect()
+          })
         })
         child.unref()
         return { started: true }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { downloadModel, validModelFile } from '../dsh-go-memo/lib/model-files.mjs'
 import {
@@ -193,7 +194,14 @@ try {
     assert.equal(modelInstallStatus(env).state, 'failed')
   })
   await check('后台任务互斥，解释器不存在时落盘失败而非卡在安装中', async () => {
-    const broken = { ...env, DSH_MEMO_PYTHON: path.join(tmp, 'missing python $(literal)') }
+    // Delay ESM initialization so an eager IPC command arrives before the
+    // worker can install its listener, as happens on Node 22.13.
+    const preload = path.join(tmp, 'slow-worker.mjs')
+    fs.writeFileSync(preload, 'await new Promise((resolve) => setTimeout(resolve, 100))\n')
+    const broken = {
+      ...env, DSH_MEMO_PYTHON: path.join(tmp, 'missing python $(literal)'),
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=' + pathToFileURL(preload).href].filter(Boolean).join(' '),
+    }
     assert.equal(startModelInstall(broken).started, true)
     assert.equal(startModelInstall(broken).started, false)
     const until = Date.now() + 10_000
