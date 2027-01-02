@@ -185,7 +185,7 @@ export function registerTools(tools, deps) {
         id: note.id,
         ok: true,
         text: note.text,
-        replaced: note.replaced,
+        ...(note.replaced !== undefined ? { replaced: note.replaced } : {}),
         summary: (note.replaced ? '已更新旧记忆' : '已记住') + '（' + note.id + '）：' + oneLine(note),
       }
     },

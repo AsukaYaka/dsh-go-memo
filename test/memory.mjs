@@ -97,6 +97,32 @@ test('手动记忆工具也更新同一属性；来源采用调用上下文', as
   assert.equal(f.notes()[0].session, 'source-b')
 })
 
+test('原生记忆工具的新增、重复、纠正和拒绝结果均可无损 JSON 往返', async (t) => {
+  const f = fixture(t), h = host(f.env)
+  const tool = h.tools.get('memo_remember')
+  const execute = async (args) => {
+    // The native host validates the complete value before rendering summary.
+    // A stdio MCP call only sees rendered text and would miss an undefined field.
+    const value = await tool.execute(args)
+    assert.deepEqual(value, JSON.parse(JSON.stringify(value)))
+    return value
+  }
+  const added = await execute({ text: '用户住在杭州' })
+  assert.equal(added.ok, true)
+  assert.equal(Object.hasOwn(added, 'replaced'), false)
+  assert.equal(f.notes().length, 1)
+  const duplicate = await execute({ text: '用户住在杭州' })
+  assert.equal(duplicate.duplicate, true)
+  assert.equal(duplicate.id, added.id)
+  assert.equal(readNotes(f.env).length, 1)
+  const updated = await execute({ text: '用户住在上海' })
+  assert.equal(updated.replaced, added.id)
+  assert.deepEqual(f.notes().map((n) => n.id), [updated.id])
+  const rejected = await execute({ text: '' })
+  assert.equal(rejected.ok, false)
+  assert.equal(readNotes(f.env).length, 2)
+})
+
 test('问题、引用、假设、密钥、一次性任务和别记声明不会被本地规则存成事实', () => {
   for (const prompt of ['我住在哪里？', '“我住在杭州”用英语怎么说', '假设我住在杭州', '我住在杭州，不要记住', '我叫小夏，别记这个', '记住我的密码 123456', '记住我的密码是123456', '记住 API Key: sk-abcdefghijklmnopqrstuvwxyz', '帮我写一个页面', '我喜欢什么水果？', '比如：我叫小夏', '我住在杭州吗', '翻译 I live in London']) {
     assert.deepEqual(captureFacts(prompt), [], prompt)

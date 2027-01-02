@@ -203,7 +203,11 @@ try {
       status = modelInstallStatus(broken)
     } while (status.state === 'running' && Date.now() < until)
     assert.equal(status.state, 'failed')
-    assert.ok(status.message.includes('ENOENT'))
+    assert.ok(status.message.includes('ENOENT'), JSON.stringify({
+      status,
+      published: JSON.parse(fs.readFileSync(path.join(tmp, 'memo', 'model-install.json'), 'utf8')),
+      log: fs.readFileSync(path.join(tmp, 'memo', 'model-install.log'), 'utf8'),
+    }))
     assert.ok(!fs.existsSync(path.join(tmp, 'memo', 'model-start.lock')))
   })
   console.log('\n' + count + ' 项模型安装回归通过')
